@@ -11,7 +11,45 @@ import { cookies } from "next/headers";
 export const SESSION_COOKIE_NAME = "ts_auth";
 /** CSRF guard for the OAuth round-trip (this site only). */
 export const STATE_COOKIE = "ts_hub_oauth_state";
+/** Optional post-login return URL (ts_hub_oauth_next, same-domain / *.tacticalshift.ru only). */
+export const NEXT_COOKIE = "ts_hub_oauth_next";
 const SESSION_MAX_AGE = 7 * 24 * 60 * 60;
+
+/**
+ * Validates an OAuth return URL so open redirects are impossible while allowing
+ * cross-subdomain redirects back to planner.tacticalshift.ru / training.tacticalshift.ru.
+ */
+export function sanitizeReturnUrl(
+  raw: string | null | undefined,
+  base: string,
+): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    try {
+      return new URL(trimmed, base).toString();
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const u = new URL(trimmed);
+    const isProdDomain =
+      u.protocol === "https:" &&
+      (u.hostname === "tacticalshift.ru" ||
+        u.hostname.endsWith(".tacticalshift.ru"));
+    const isDevLocal =
+      process.env.NODE_ENV !== "production" &&
+      u.protocol === "http:" &&
+      (u.hostname === "localhost" || u.hostname === "127.0.0.1");
+    if (isProdDomain || isDevLocal) {
+      return u.toString();
+    }
+  } catch {
+    // ignore malformed URLs
+  }
+  return null;
+}
 
 export interface SessionPayload {
   userId: string;

@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { avatarUrl, exchangeCode, fetchDiscordUser, fetchGuildMember, mapRoleIdsToNames } from "@/lib/auth/discord";
-import { createSessionToken, SESSION_COOKIE_NAME, sessionCookieOptions, STATE_COOKIE } from "@/lib/auth/session";
+import {
+  createSessionToken,
+  NEXT_COOKIE,
+  sanitizeReturnUrl,
+  SESSION_COOKIE_NAME,
+  sessionCookieOptions,
+  STATE_COOKIE,
+} from "@/lib/auth/session";
 import { upsertPlayer } from "@/lib/players";
 
 export async function GET(request: NextRequest) {
@@ -8,6 +15,7 @@ export async function GET(request: NextRequest) {
   const fail = (reason: string) => {
     const res = NextResponse.redirect(`${base}/events?auth=${reason}`);
     res.cookies.delete(STATE_COOKIE);
+    res.cookies.delete(NEXT_COOKIE);
     return res;
   };
 
@@ -33,9 +41,14 @@ export async function GET(request: NextRequest) {
       avatar: user.avatar,
       roles: mapRoleIdsToNames(member.roles),
     });
-    const res = NextResponse.redirect(`${base}/events`);
+    const safeNext = sanitizeReturnUrl(
+      request.cookies.get(NEXT_COOKIE)?.value,
+      base,
+    );
+    const res = NextResponse.redirect(safeNext ?? `${base}/events`);
     res.cookies.set(SESSION_COOKIE_NAME, token, sessionCookieOptions());
     res.cookies.delete(STATE_COOKIE);
+    res.cookies.delete(NEXT_COOKIE);
     return res;
   } catch (err) {
     if (err instanceof Error && err.message === "NOT_IN_GUILD") return fail("not_in_guild");
