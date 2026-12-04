@@ -7,3 +7,6 @@
 # Icon-generation drafts (raw renders, option sheets); the picked icons sit one level up and in Figma.
 /design/*/raw/
 /design/*/options/
+
+# Python bytecode (tools/, data/ scripts)
+__pycache__/

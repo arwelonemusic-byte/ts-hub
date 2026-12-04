@@ -16,7 +16,7 @@ import {
   SlotsPanel,
 } from "@/components/event/Panels";
 import { buttonClass, ButtonLink, Eyebrow, Icon, ProgressBar } from "@/components/ui";
-import { getHubData } from "@/lib/data";
+import { getHubData, getPhotoData } from "@/lib/data";
 import { duration, minutesBetween } from "@/lib/format";
 import { plural, type Locale, type T } from "@/lib/i18n";
 import { getT } from "@/lib/i18n-server";
@@ -30,12 +30,13 @@ import { JumpLink } from "@/components/event/Jump";
 import { EventAdminMenu } from "@/components/schedule/Schedule";
 import { FinishGameButton } from "@/components/event/FinishGameDialog";
 import { BingoPanel } from "@/components/event/BingoPanel";
+import { PhotoRoll } from "@/components/event/photos/PhotoRoll";
 import { AnnounceButton } from "@/components/event/AnnounceButton";
 import { announcement } from "@/lib/discord/post";
 import { getComments, type Comments } from "@/lib/discord/comments";
 import { CommentsPanel } from "@/components/event/Comments";
 import { slotRoles } from "@/lib/missions";
-import type { MissionHistory, PastEvent, UpcomingEvent } from "@/lib/types";
+import type { GamePhoto, MissionHistory, PastEvent, UpcomingEvent } from "@/lib/types";
 import { getViewer, type Viewer } from "@/lib/viewer";
 
 /** Figma: "Event details · Upcoming" (20:1337) and "Event details · Past" (20:1990). */
@@ -45,7 +46,7 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
   const [ev, { locale, t }, viewer] = await Promise.all([data.getEvent(id, new Date()), getT(), getViewer()]);
   if (!ev) notFound();
   const now = new Date();
-  const [history, players, version, roles, announced, comments] = await Promise.all([
+  const [history, players, version, roles, announced, comments, photos] = await Promise.all([
     data.getMissionHistory(ev.mission.id),
     // Names for an admin's «Посадить» picker.
     ev.status === "upcoming" && viewer?.isEventAdmin ? playerNames() : null,
@@ -56,6 +57,8 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
     ev.status === "upcoming" && viewer?.isEventAdmin ? announcement(ev.id) : null,
     // «Комментарии»: its Discord thread, for members only.
     viewer?.inGuild ? getComments(ev.id) : null,
+    // «Фотокарточки»: what players photographed in the game.
+    ev.status === "past" ? getPhotoData().listEventPhotos(ev) : [],
   ]);
 
   return (
@@ -67,7 +70,7 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
         {ev.status === "upcoming" ? (
           <Upcoming ev={ev} history={history} viewer={viewer} players={players} roles={roles ?? []} announced={announced} comments={comments} now={now} locale={locale} t={t} />
         ) : (
-          <Played ev={ev} history={history} viewer={viewer} comments={comments} now={now} locale={locale} t={t} />
+          <Played ev={ev} history={history} viewer={viewer} comments={comments} photos={photos} now={now} locale={locale} t={t} />
         )}
       </main>
     </>
@@ -246,6 +249,7 @@ function Played({
   history,
   viewer,
   comments,
+  photos,
   now,
   locale,
   t,
@@ -254,6 +258,8 @@ function Played({
   history: MissionHistory;
   viewer: Viewer | null;
   comments: Comments | null;
+  /** «Фотокарточки», in the order they were taken. */
+  photos: GamePhoto[];
   now: Date;
   locale: Locale;
   t: T;
@@ -315,6 +321,7 @@ function Played({
       </Hero>
       {/* A training keeps only who came (user decision 2026-10-11): no totals, rankings, awards or plan. */}
       {!training && <OpTotals ev={ev} locale={locale} t={t} />}
+      {photos.length > 0 && <PhotoRoll photos={photos} missionName={ev.mission.name} locale={locale} />}
       <Columns
         content={
           <>

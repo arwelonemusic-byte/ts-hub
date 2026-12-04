@@ -1,0 +1,37 @@
+/* The print held up in the lightbox: a soft shadow under it and a short slide in from the side it came from. */
+.held {
+  filter: drop-shadow(0 30px 40px rgb(0 0 0 / 0.6)) drop-shadow(0 4px 8px rgb(0 0 0 / 0.45));
+  cursor: pointer;
+  animation: from-right 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.held:focus-visible {
+  outline: 2px solid var(--ts-color-border-accent);
+  outline-offset: 8px;
+}
+
+.fromLeft {
+  animation-name: from-left;
+}
+
+@keyframes from-right {
+  from {
+    opacity: 0;
+    transform: translateX(48px) rotate(2deg);
+  }
+}
+
+@keyframes from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-48px) rotate(-2deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .held {
+    animation: none;
+  }
+}

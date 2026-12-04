@@ -66,6 +66,17 @@ were down for 8 hours. `/etc/systemd/system/postgresql@14-main.service.d/overrid
    /opt/ts-web/deploy-hub.sh
    ```
 
+6. **«Проявка плёнки» (/koket).** The developer is Python (`web/tools/develop/develop.py`), in a venv under the
+   unit's writable folder, since `ProtectSystem=strict` leaves the rest of the box read-only for the service:
+   ```sh
+   sudo -u tsweb mkdir -p /var/lib/ts-hub/develop
+   sudo -u tsweb python3 -m venv /var/lib/ts-hub/develop/venv
+   sudo -u tsweb /var/lib/ts-hub/develop/venv/bin/pip install -r /opt/ts-web/ts-hub/web/tools/develop/requirements.txt
+   ```
+   and in `/etc/ts-hub.env`: `HUB_DEVELOP_DIR=/var/lib/ts-hub/develop` and
+   `HUB_DEVELOP_PYTHON=/var/lib/ts-hub/develop/venv/bin/python`, then restart. Jobs live in
+   `/var/lib/ts-hub/develop/<token>/` and are deleted 24 hours after developing; none of it needs a backup.
+
 Re-running `npm run db:seed` later adds missions that aren't in the database yet and refreshes players; it leaves
 existing missions alone unless given `-- --update`, and even then skips missions saved in the hub: the hub is
 their source of truth.

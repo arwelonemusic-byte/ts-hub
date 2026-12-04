@@ -168,6 +168,29 @@ export interface FriendlyFireIncident {
   at?: string;
 }
 
+/**
+ * A photo a player took in the game with the TS Props and Toys camera: uploaded to the game server, graded and
+ * grained there («Фотокарточки» on a played game's page).
+ */
+export interface GamePhoto {
+  id: string;
+  /** The processed photo, full size (/uploads/…). */
+  src: string;
+  /** A smaller copy for the roll. */
+  thumb: string;
+  width: number;
+  height: number;
+  /** When the shutter was pressed; the roll runs in this order. */
+  takenAt: ISODate;
+  /** The photographer's in-game name, from the server. */
+  photographer: string;
+  /** The film it was shot on (KOKET stock name), printed on the back instead of the event's «TS 400». */
+  film?: string;
+  /** Its frame on that film and the roll's length, for the back's lab line. */
+  frame?: number;
+  roll?: number;
+}
+
 export interface AttendanceEntry {
   playerName: string;
   /** The slot they took; unknown for games played before the hub ran slotting. */

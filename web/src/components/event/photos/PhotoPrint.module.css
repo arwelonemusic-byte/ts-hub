@@ -1,0 +1,243 @@
+/*
+ * A printed photo as a physical object: satin paper with a white border that catches a light up and to the left
+ * as it tilts, and a back with the lab's print and a handwritten note. The colours here are materials (paper, ink),
+ * not UI, so they live in this file rather than in the Figma tokens.
+ *
+ * Set from script: --rx / --ry (tilt, deg), --border (px); the roll's fixed glare: --px / --py (where the light
+ * hits, %), --glare (0..1); the lightbox's gloss: --nx / --ny (the tilt as -1..1 toward the pointer).
+ */
+
+/* Registered, so the gloss eases back with the print instead of jumping when the pointer leaves. */
+@property --nx {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --ny {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.print {
+  --paper: #f5f2ea;
+  --paper-back: #ece7dc;
+  --ink: #1f3d8f;
+  --lab-ink: #8d877b;
+  --rx: 0deg;
+  --ry: 0deg;
+  --px: 30%;
+  --py: 20%;
+  --glare: 0.35;
+  --flip: 0deg;
+  position: relative;
+  transform-style: preserve-3d;
+  /* Its own perspective, so a drop-shadow filter on a parent (which flattens 3D) doesn't spoil it. */
+  transform: perspective(1800px) rotateX(var(--rx)) rotateY(var(--ry));
+  transition-property: transform, --nx, --ny;
+  transition-duration: 0.6s;
+  transition-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* While the pointer is over the print it follows quickly; leaving eases back slowly (the rule above). */
+.tracking {
+  transition-duration: 0.12s;
+  transition-timing-function: ease-out;
+}
+
+.flipper {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: rotateY(var(--flip));
+  transition: transform 0.75s cubic-bezier(0.3, 0.1, 0.15, 1);
+}
+
+.flipped {
+  --flip: 180deg;
+}
+
+.face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 2px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* ---------------------------------------------------------------- front */
+
+.front {
+  padding: var(--border);
+  background-color: var(--paper);
+  /* Paper fibre: fine noise multiplied into the white. */
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.45  0 0 0 0 0.42  0 0 0 0 0.38  0 0 0 0.09 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+.image {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background-size: cover;
+  background-position: center;
+}
+
+.image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The emulsion's edge: a hairline where the picture meets the paper. */
+.image::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow:
+    inset 0 0 0 0.5px rgb(0 0 0 / 0.35),
+    inset 0 0 6px rgb(0 0 0 / 0.12);
+  pointer-events: none;
+}
+
+/* A hot spot where the light source reflects in the gloss, and the paper darkening away from it. */
+.glare {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: overlay;
+  opacity: var(--glare);
+  background: radial-gradient(
+    farthest-corner circle at var(--px) var(--py),
+    rgb(255 255 255 / 1) 0%,
+    rgb(255 255 255 / 0.55) 12%,
+    rgb(255 255 255 / 0) 40%,
+    rgb(0 0 0 / 0.4) 100%
+  );
+  transition: opacity 0.4s ease;
+}
+
+/* The light itself, added on top: a soft white bloom right where it reflects. */
+.glare::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  mix-blend-mode: screen;
+  background: radial-gradient(
+    farthest-corner circle at var(--px) var(--py),
+    rgb(255 255 255 / 0.4) 0%,
+    rgb(255 255 255 / 0.12) 14%,
+    rgb(255 255 255 / 0) 30%
+  );
+}
+
+/*
+ * The lightbox's gloss (user's pick, 2026-12-04): satin paper under one light, somewhere up and to the left. --light = how far the print is turned toward it
+ * (pointer up-left = +1, down-right = -1). Turned toward it, the satin sheen rises from that corner; turned away,
+ * the photo dims a little, the far corner most.
+ */
+.gloss {
+  --light: calc((var(--nx) + var(--ny)) / -2);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gloss::before,
+.gloss::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.gloss::before {
+  mix-blend-mode: screen;
+  opacity: max(0, var(--light) * 1.4);
+  background: linear-gradient(
+    135deg,
+    rgb(255 255 255 / 0.62) 0%,
+    rgb(255 255 255 / 0.26) 38%,
+    transparent 75%
+  );
+  mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  2 0 0 0 -0.25'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  mask-size: 180px 180px;
+}
+
+.gloss::after {
+  opacity: max(0, var(--light) * -1.4);
+  background: linear-gradient(135deg, rgb(0 0 0 / 0.1) 0%, rgb(0 0 0 / 0.26) 100%);
+}
+
+/* ---------------------------------------------------------------- back */
+
+.back {
+  transform: rotateY(180deg);
+  container-type: inline-size;
+  background-color: var(--paper-back);
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.4  0 0 0 0 0.37  0 0 0 0 0.32  0 0 0 0.12 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+/* The photo paper maker's repeating print on the back. */
+.backprint {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--lab-ink);
+  opacity: 0.22;
+}
+
+/* The lab's dot-matrix line: frame number, film, date. */
+.labline {
+  position: absolute;
+  left: 4cqw;
+  bottom: 3cqw;
+  font-family: var(--font-roboto-mono), ui-monospace, monospace;
+  font-size: 1.7cqw;
+  letter-spacing: 0.14em;
+  color: var(--lab-ink);
+  opacity: 0.75;
+  white-space: nowrap;
+}
+
+.note {
+  position: absolute;
+  left: 9cqw;
+  top: 12cqw;
+  right: 9cqw;
+  display: flex;
+  flex-direction: column;
+  gap: 1.2cqw;
+  color: var(--ink);
+  transform: rotate(-3deg);
+  transform-origin: left top;
+  /* Ballpoint ink sits in the paper a little. */
+  text-shadow: 0 0 0.3px rgb(31 61 143 / 0.6);
+}
+
+.noteBy {
+  font-size: 5.4cqw;
+  line-height: 1;
+  opacity: 0.85;
+}
+
+.noteName {
+  font-size: 11cqw;
+  font-weight: 700;
+  line-height: 1;
+  overflow-wrap: anywhere;
+}
+
+.noteLine {
+  font-size: 6cqw;
+  line-height: 1.1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .print,
+  .flipper {
+    transition-duration: 0s;
+  }
+}

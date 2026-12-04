@@ -1,6 +1,7 @@
 import type { HubEvent, Mission, MissionComment, MissionHistory, PastEvent, UpcomingEvent } from "@/lib/types";
 import { fixAndFlankData, type FixAndFlankData } from "./fixAndFlank";
 import { gamesData } from "./games";
+import { photoData, type PhotoData } from "./photos";
 
 /**
  * Everything the pages read goes through this interface, so the sources behind it
@@ -41,4 +42,9 @@ export function getHubData(): HubData {
 /** «Мини-игры» → Fix and Flank: its maps, runs and comments (fixAndFlank.ts; mock data until its tables exist). */
 export function getFixAndFlankData(): FixAndFlankData {
   return fixAndFlankData;
+}
+
+/** «Фотокарточки»: a played game's photos (photos.ts; a demo roll in dev until the processing step on the box exists). */
+export function getPhotoData(): PhotoData {
+  return photoData;
 }

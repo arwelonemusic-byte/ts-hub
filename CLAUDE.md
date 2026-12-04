@@ -323,6 +323,25 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   commands (copy buttons), press Enter; or by hand: the hosts file in an admin Notepad, a line added, then a reboot or
   `ipconfig /flushdns`. The commands start the entry with a line break so it can't join a last line that has none. A
   page rather than a dialog so the link can go in Discord. An empty `MODS_HELP_IPS` hides the strip and 404s the page.
+- **«Проявка плёнки»** (`/koket`, user request 2026-12-04; `lib/develop/`, `components/koket/`, `tools/develop/`):
+  a standalone page (no AppHeader, no link from the hub yet; design option C of the canvas
+  https://claude.ai/artifact/Qyx314XtArnMpazWQNZ1KW) for players who shot with the KOKET camera (TS Props and Toys)
+  outside an event. The game saves every shot on film as a NEGATIVE (orange C-41 base for Портрет/Золото, grey for
+  Пан) with its shot info in a JPEG COM segment (`look=..;stock=..;exposure=..;roll=..;taken=..;neg=c41|bw;base=RRGGBB`,
+  parsed by `lib/develop/shot.ts` in the browser and again on the server). Members of the Discord (`inGuild`) drop the
+  `.jpg` files from `Documents\My Games\ArmaReforger\profile\TS_Photos`; the page shows them as a contact sheet
+  (refusing old positives and foreign JPEGs with a reason), uploads them one request per file (≤ 72 frames, ≤ 8 MB each)
+  and the box develops them: `develop.py` inverts each negative with its own base (pos = 255 − neg·255/base) and runs
+  the stock's look from `filmlook.py` (portra / gold / trix, the processing prototype; 4K crops are developed at 2400 px).
+  One development at a time on the box, one active per member, «Перед вами: N»; the Python child inherits the unit's
+  CPU/memory caps. Jobs are folders `HUB_DEVELOP_DIR/<token>/` (job.json, in/, out/, manifest.json), so a finished
+  gallery survives a restart (a queued one reads as «interrupted»). The gallery `/koket/<token>` is its owner's only
+  (others get a 404) and is deleted 24 hours after developing (user decision): expired at once on the next access, and
+  swept every 10 minutes. Prints reuse the event photo components (PhotoPrint's back shows the film and frame via
+  `GamePhoto.film/frame/roll`); «Скачать всё» streams a stored zip (`lib/mods/zip.ts`). Files are served by
+  `/koket/<token>/files/…` (private cache), never `/uploads` (Caddy serves that to anyone, cached for good).
+  Box setup: deploy/README.md step 6 (venv + `HUB_DEVELOP_DIR` / `HUB_DEVELOP_PYTHON`). Dev: Python with numpy,
+  pillow, opencv-python-headless and scipy on the PATH.
 - **Briefings are sections** (`Briefing.sections`, plus optional `sides` for За кого / Против кого), as authors write
   them in the catalogue. A section body is plain text: blank lines split paragraphs, "- " lines are list items, and
   list items under «Задачи» get the numbered badges.
