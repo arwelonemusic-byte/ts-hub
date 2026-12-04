@@ -14,8 +14,8 @@ LOOKS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "looks.jso
 
 # A look's fields in the order looks.json keeps them (title and notes are for the Film Builder only).
 LOOK_FIELDS = ["title", "notes", "mono", "curve", "wb", "sat", "mono_mix", "green_sat", "green_shift", "sky_sat",
-               "sky_shift", "shadow_tint", "highlight_tint", "halation", "soft", "grain", "grain_size", "chroma_grain",
-               "grain_floor", "grain_center", "grain_width"]
+               "sky_shift", "shadow_tint", "highlight_tint", "halation", "soft", "vignette", "vignette_radius",
+               "vignette_smoothness", "grain", "grain_size", "chroma_grain", "grain_floor", "grain_center", "grain_width"]
 
 
 def load_looks(path=LOOKS_FILE):
@@ -91,6 +91,21 @@ def grain_field(shape, size, seed, chroma):
     return out
 
 
+def vignette_mask(shape, look):
+    """The share of light reaching each pixel: 1 inside vignette_radius, falling with a smoothstep over
+    vignette_smoothness to 1 - vignette. Distances are in half-diagonals from the centre (1 = the corners), so the
+    falloff is round like a lens', whatever the frame's shape."""
+    hgt, wid = shape
+    y = np.arange(hgt, dtype=np.float32) + np.float32(0.5) - np.float32(hgt / 2)
+    x = np.arange(wid, dtype=np.float32) + np.float32(0.5) - np.float32(wid / 2)
+    half_diag = np.float32(np.hypot(hgt, wid) / 2)
+    r = np.sqrt(x[None, :] * x[None, :] + y[:, None] * y[:, None]) / half_diag
+    start = look.get("vignette_radius", 0.5)
+    width = max(look.get("vignette_smoothness", 0.5), 1e-4)
+    t = np.clip((r - start) / width, 0, 1)
+    return (1 - look["vignette"] * (t * t * (3 - 2 * t))).astype(np.float32)
+
+
 def process(path_in, path_out, look_name, seed=None):
     img = np.asarray(Image.open(path_in).convert("RGB"), dtype=np.float32) / 255.0
     if seed is None:
@@ -112,6 +127,10 @@ def develop(img, look, seed):
     # 1. lens/film softness (game renders are razor sharp and aliased)
     if look["soft"] > 0:
         lin = cv2.GaussianBlur(lin, (0, 0), look["soft"] * scale)
+
+    # 1b. vignette: the lens' light falloff towards the corners, on the light itself (before the film responds)
+    if look.get("vignette", 0) > 0:
+        lin = lin * vignette_mask((hgt, wid), look)[..., None]
 
     # 2. halation: a red-orange glow bleeding from bright highlights into the dark around them
     if look["halation"] > 0:

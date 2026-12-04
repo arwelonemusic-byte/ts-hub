@@ -354,7 +354,10 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   random pattern differs; its strength matched to 0.01 levels. "Exact print" renders through
   `develop.decode/positive` + `filmlook.develop` on the server. The server reads samples from the game's and Workbench's `TS_Photos` (+ `--samples DIR`, + JPEGs dropped
   on the page; a JPEG without shot info is a plain positive), binds 127.0.0.1 only, checks the Host header and a
-  per-run token. Grain tone weighting is now three look fields (`grain_floor` / `grain_center` / `grain_width`,
+  per-run token. Vignette (2026-12-04): `vignette` (light lost at full falloff, 0 = off) / `vignette_radius` /
+  `vignette_smoothness` (half-diagonals from the centre, 1 = the corners; smoothstep), applied in linear light right
+  after the softness blur and before halation (filmlook `vignette_mask`, the builder's `VIGNETTE` GLSL in both the
+  halation-source and main passes); every stock shipped at 0, prints byte-identical. Grain tone weighting is now three look fields (`grain_floor` / `grain_center` / `grain_width`,
   defaults 0.30 / 0.5 / 0.5 = the old fixed formula; prints verified byte-identical before/after the move). A new look
   reaches players only when looks.json is committed + deployed AND a film roll in the game names its id
   (`TS_FilmStockComponent.m_sLook`); the game decides B&W vs colour from the look id (`TS_PhotoNegative.KindFor`:

@@ -12,6 +12,17 @@ const TOKEN = window.BUILDER_TOKEN;
 const PROTECTED = new Set(["portra", "gold", "trix", "none"]);
 const LOOK_ID = /^[a-z][a-z0-9_]{0,31}$/;
 const DEFAULT_MONO_MIX = [0.34, 0.56, 0.1];
+// Fields a look in an older looks.json may lack, at the values the developer assumes for them
+const LOOK_DEFAULTS = {
+  vignette: 0, vignette_radius: 0.5, vignette_smoothness: 0.5, grain_floor: 0.3, grain_center: 0.5, grain_width: 0.5,
+};
+
+function withDefaults(looks) {
+  for (const look of Object.values(looks)) {
+    for (const [k, v] of Object.entries(LOOK_DEFAULTS)) if (look[k] === undefined) look[k] = v;
+  }
+  return looks;
+}
 const MONO_PRESETS = [
   ["Neutral", [0.2126, 0.7152, 0.0722]],
   ["Yellow", [0.3, 0.62, 0.08]],
@@ -215,17 +226,32 @@ void main() {
   o = acc;
 }`;
 
-// Halation source: how far past the highlight threshold each pixel is.
-const FRAG_HI = HEAD + `
+// filmlook.vignette_mask: the share of light reaching a pixel (symmetric, so the flipped rows don't matter).
+const VIGNETTE = `
+uniform vec3 u_vig;      // intensity, radius, smoothness (half-diagonals from the centre)
+uniform vec3 u_vigGeo;   // centre x, centre y, half-diagonal (px)
+float vignette(ivec2 p) {
+  if (u_vig.x <= 0.0) return 1.0;
+  float x = float(p.x) + 0.5 - u_vigGeo.x;
+  float y = float(p.y) + 0.5 - u_vigGeo.y;
+  float r = sqrt(x * x + y * y) / u_vigGeo.z;
+  float t = clamp((r - u_vig.y) / max(u_vig.z, 1e-4), 0.0, 1.0);
+  return 1.0 - u_vig.x * (t * t * (3.0 - 2.0 * t));
+}
+`;
+
+// Halation source: how far past the highlight threshold each pixel is (after the vignette, like the print).
+const FRAG_HI = HEAD + VIGNETTE + `
 uniform sampler2D u_lin;
 void main() {
-  vec3 l = texelFetch(u_lin, ivec2(gl_FragCoord.xy), 0).rgb;
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 l = texelFetch(u_lin, p, 0).rgb * vignette(p);
   float lum = dot(l, vec3(0.2126, 0.7152, 0.0722));
   float h = clamp((lum - 0.55) / 0.45, 0.0, 1.0);
   o = vec4(h * h, 0.0, 0.0, 1.0);
 }`;
 
-const FRAG_MAIN = HEAD + `
+const FRAG_MAIN = HEAD + VIGNETTE + `
 uniform sampler2D u_lin;
 uniform sampler2D u_glow;
 uniform sampler2D u_lut;
@@ -305,6 +331,7 @@ void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec3 lin = texelFetch(u_lin, p, 0).rgb;
   if (u_mode == 1) { o = vec4(l2s3(lin), 1.0); return; }
+  lin *= vignette(p);
   if (u_halation > 0.0) {
     float glow = texelFetch(u_glow, p, 0).r;
     lin = lin + u_halation * glow * vec3(1.0, 0.38, 0.14) * (1.0 - lin);
@@ -503,11 +530,17 @@ class Engine {
       this.cache.soft = 0;
       this.cache.glow = undefined;
     }
-    // 2. halation glow, from the softened image
-    if (look.halation > 0 && this.cache.glow !== soft) {
-      this.pass(this.progs.hi, this.hiTex, { u_lin: ["tex", lin] });
+    // 1b. vignette (applied in the shaders), on the light before halation sees it
+    const vig = {
+      u_vig: ["v3", [look.vignette || 0, look.vignette_radius ?? 0.5, look.vignette_smoothness ?? 0.5]],
+      u_vigGeo: ["v3", [this.w / 2, this.h / 2, Math.hypot(this.h, this.w) / 2]],
+    };
+    // 2. halation glow, from the softened, vignetted image
+    const glowKey = JSON.stringify([soft, vig.u_vig[1]]);
+    if (look.halation > 0 && this.cache.glow !== glowKey) {
+      this.pass(this.progs.hi, this.hiTex, { u_lin: ["tex", lin], ...vig });
       this.blur(this.hiTex, this.glow, this.tmp1, 7 * scale);
-      this.cache.glow = soft;
+      this.cache.glow = glowKey;
     }
     // 7. grain field: two mono octaves and three colour ones
     const grainSigma = look.grain_size * scale;
@@ -534,6 +567,7 @@ class Engine {
       u_g2: ["tex", this.g2],
       u_gc: ["tex", this.gc],
       u_mode: ["i", 0],
+      ...vig,
       u_halation: ["f", look.halation],
       u_wb: ["v3", look.wb],
       u_mono: ["i", look.mono ? 1 : 0],
@@ -931,7 +965,7 @@ async function save() {
       body: JSON.stringify({ looks }),
     });
     const data = await res.json();
-    S.saved = clone(data.looks);
+    S.saved = withDefaults(clone(data.looks));
     for (const id of S.order) {
       S.work[id] = clone(data.looks[id]);
       S.committed[id] = JSON.stringify(S.work[id]);
@@ -1093,6 +1127,18 @@ const GROUPS = [
     title: "Optics",
     note: "Softness: blur in pixels at 1500 px wide. Halation: the red-orange glow around bright highlights.",
     rows: [["soft", null, "Softness", 0, 2, 0.05], ["halation", null, "Halation", 0, 0.6, 0.01]],
+  },
+  {
+    title: "Vignette",
+    build: buildVignetteGraph,
+    note: "The lens' light falloff towards the corners, applied to the light before the film, so the stock's curve shapes it. "
+      + "Intensity: light lost at full falloff. Radius: where it starts, and Smoothness: how far it takes, "
+      + "both in half-diagonals from the centre (1 = the corners).",
+    rows: [
+      ["vignette", null, "Intensity", 0, 1, 0.01],
+      ["vignette_radius", null, "Radius", 0, 1.5, 0.01],
+      ["vignette_smoothness", null, "Smoothness", 0, 1.5, 0.01],
+    ],
   },
   {
     title: "Grain",
@@ -1310,6 +1356,61 @@ function buildWeightGraph(body) {
     ctx.fillStyle = "#8a8a8a";
     ctx.font = "10px system-ui";
     ctx.fillText(`${(amount * 255).toFixed(1)} levels at full strength`, pad + 4, pad + 10);
+  };
+  showers.push(drawGraph);
+  new ResizeObserver(drawGraph).observe(c);
+}
+
+/** The light share at r half-diagonals from the centre (filmlook.vignette_mask). */
+function vignetteShare(look, r) {
+  const t = Math.min(1, Math.max(0, (r - (look.vignette_radius ?? 0.5)) / Math.max(look.vignette_smoothness ?? 0.5, 1e-4)));
+  return 1 - (look.vignette || 0) * t * t * (3 - 2 * t);
+}
+
+function buildVignetteGraph(body) {
+  const c = el("canvas", "weight-canvas");
+  body.append(c);
+  const drawGraph = () => {
+    const look = cur();
+    const dpr = devicePixelRatio || 1;
+    const r = c.getBoundingClientRect();
+    if (!r.width) return;
+    c.width = Math.round(r.width * dpr);
+    c.height = Math.round(r.height * dpr);
+    const ctx = c.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const pad = 6;
+    const w = r.width - 2 * pad;
+    const h = r.height - 2 * pad - 10;
+    const X = (v) => pad + v * w;
+    // The frame's edges for the sample on screen (3:2 when there is none): the short side's and the long side's
+    const fw = engine && engine.w ? engine.w : 3;
+    const fh = engine && engine.h ? engine.h : 2;
+    const half = Math.hypot(fw, fh) / 2;
+    ctx.strokeStyle = "#3a3a3a";
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1;
+    for (const edge of [Math.min(fw, fh) / 2 / half, Math.max(fw, fh) / 2 / half]) {
+      ctx.beginPath(); ctx.moveTo(X(edge), pad); ctx.lineTo(X(edge), pad + h); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = look.vignette > 0 ? "#f4db50" : "#555";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i <= 100; i++) {
+      const y = pad + (1 - vignetteShare(look, i / 100)) * h;
+      if (i === 0) ctx.moveTo(X(i / 100), y); else ctx.lineTo(X(i / 100), y);
+    }
+    ctx.stroke();
+    ctx.fillStyle = "#8a8a8a";
+    ctx.font = "10px system-ui";
+    const corner = vignetteShare(look, 1);
+    const stops = corner > 0 ? Math.log2(corner) : -Infinity;
+    ctx.fillText(`corners get ${Math.round(corner * 100)} % of the light (${stops === 0 ? "0" : stops.toFixed(1)} EV)`, pad + 4, pad + h + 10);
+    ctx.fillText("centre", pad + 2, pad + 10);
+    ctx.textAlign = "right";
+    ctx.fillText("corner", pad + w - 2, pad + 10);
+    ctx.textAlign = "left";
   };
   showers.push(drawGraph);
   new ResizeObserver(drawGraph).observe(c);
@@ -1580,8 +1681,8 @@ async function init() {
   }
   try {
     const data = await (await api("/api/looks")).json();
-    S.saved = clone(data.looks);
-    S.work = clone(data.looks);
+    S.saved = withDefaults(clone(data.looks));
+    S.work = withDefaults(clone(data.looks));
     S.order = Object.keys(data.looks);
     selectLook(S.order.includes("gold") ? "gold" : S.order[0]);
     await loadSamples();
