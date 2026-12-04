@@ -343,14 +343,16 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   Box setup: deploy/README.md step 6 (venv + `HUB_DEVELOP_DIR` / `HUB_DEVELOP_PYTHON`). Dev: Python with numpy,
   pillow, opencv-python-headless and scipy on the PATH.
 - **Film Builder** (user request 2026-12-04, a LOCAL tool, never deployed as a page): `python -I
-  web/tools/develop/builder.py` serves an editor on `http://127.0.0.1:8765/` for designing film looks. The looks live
-  in `tools/develop/looks.json` (moved out of `filmlook.py`, which loads it; `dump_looks` writes it, one field per line;
-  `title`/`notes` are the builder's only). The page previews a look live on the GPU (WebGL 2, `builder/builder.js`)
-  with filmlook's exact steps: OpenCV's Gaussian kernel and reflect-101 border, OpenCV's float HSV, scipy's PCHIP
-  curve in a 4096 LUT. Its built-in "Check preview accuracy" measured 0.03 levels mean / 1 level max against the
-  Python developer with grain off, on all four looks, colour and B&W negatives. Only the grain's random pattern
-  differs; its strength matched to 0.01 levels. "Exact print" renders through `develop.decode/positive` + `filmlook.develop` on
-  the server. The server reads samples from the game's and Workbench's `TS_Photos` (+ `--samples DIR`, + JPEGs dropped
+  web/tools/develop/builder.py` serves an editor for designing film looks on `http://127.0.0.1:8790/`, or the next
+  free port. It skips any port another app answers on (IPv4 or IPv6 loopback): on Windows a 127.0.0.1 bind succeeds
+  next to another app's 0.0.0.0 listener and then takes that app's local traffic (8765 = the user's Artboard app).
+  The looks live in `tools/develop/looks.json` (moved out of `filmlook.py`, which loads it; `dump_looks` writes it,
+  one field per line; `title`/`notes` are the builder's only). The page previews a look live on the GPU (WebGL 2,
+  `builder/builder.js`) with filmlook's exact steps: OpenCV's Gaussian kernel and reflect-101 border, OpenCV's float
+  HSV, scipy's PCHIP curve in a 4096 LUT. Its built-in "Check preview accuracy" measured 0.03 levels mean / 1 level
+  max against the Python developer with grain off, on all four looks, colour and B&W negatives. Only the grain's
+  random pattern differs; its strength matched to 0.01 levels. "Exact print" renders through
+  `develop.decode/positive` + `filmlook.develop` on the server. The server reads samples from the game's and Workbench's `TS_Photos` (+ `--samples DIR`, + JPEGs dropped
   on the page; a JPEG without shot info is a plain positive), binds 127.0.0.1 only, checks the Host header and a
   per-run token. Grain tone weighting is now three look fields (`grain_floor` / `grain_center` / `grain_width`,
   defaults 0.30 / 0.5 / 0.5 = the old fixed formula; prints verified byte-identical before/after the move). A new look

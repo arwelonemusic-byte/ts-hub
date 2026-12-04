@@ -1,6 +1,7 @@
 """Film Builder: a local editor for the KOKET film looks (looks.json beside this file).
 
-Usage: python -I web/tools/develop/builder.py [--port 8765] [--no-browser] [--samples DIR ...]
+Usage: python -I web/tools/develop/builder.py [--port 8790] [--no-browser] [--samples DIR ...]
+(--port is the first port tried: when another app holds it, the next free one is used and printed.)
 
 Serves the editor (builder/) on http://127.0.0.1:<port>/ for this machine only. Sample negatives come from the game's
 and Workbench's TS_Photos folders (plus any --samples folder, or JPEGs dropped on the page); a JPEG without KOKET shot
@@ -17,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -344,18 +346,58 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send(200, buf.getvalue(), content_type, {"X-Render-Ms": str(ms)})
 
 
+class Server(http.server.ThreadingHTTPServer):
+    # http.server binds with SO_REUSEADDR, which on Windows lets a second server bind a port another app already
+    # listens on, and the two then share its connections. Bind exclusively instead, so a busy port fails to bind.
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def port_in_use(port):
+    """Whether another app already listens on the port on this machine (IPv4 or IPv6 loopback). Binding is no test on
+    Windows: 127.0.0.1:port binds fine next to another app's 0.0.0.0:port and then takes its local traffic."""
+    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                s.settimeout(0.3)
+                if s.connect_ex((host, port)) == 0:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def open_server(first_port, tries=40):
+    """The server on the first free port from first_port on."""
+    for port in range(first_port, first_port + tries):
+        if port_in_use(port):
+            continue
+        try:
+            return Server(("127.0.0.1", port), Handler)
+        except OSError:
+            continue
+    raise SystemExit(f"Film Builder: no free port in {first_port}..{first_port + tries - 1}; try --port with another one")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Film Builder: edit the KOKET film looks (looks.json)")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=8790, help="first port to try; the next free one is used if taken")
     parser.add_argument("--no-browser", action="store_true", help="don't open the page")
     parser.add_argument("--samples", action="append", default=[], metavar="DIR", help="another folder of negatives")
     args = parser.parse_args()
 
     folders = DEFAULT_SAMPLE_DIRS + [(os.path.basename(os.path.normpath(d)) or d, os.path.abspath(d)) for d in args.samples]
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    server = open_server(args.port)
     server.token = secrets.token_urlsafe(24)
     server.samples = Samples(folders)
-    url = f"http://127.0.0.1:{args.port}/"
+    port = server.server_address[1]
+    url = f"http://127.0.0.1:{port}/"
+    if port != args.port:
+        print(f"Port {args.port} is taken by another app; using {port}.")
     print(f"Film Builder: {url}  (looks: {filmlook.LOOKS_FILE})")
     for label, path in folders:
         print(f"  samples [{label}] {path}{'' if os.path.isdir(path) else '  (not found)'}")
