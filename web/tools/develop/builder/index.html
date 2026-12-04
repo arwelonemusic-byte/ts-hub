@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Film Builder · KOKET</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/builder.css">
+<script>window.BUILDER_TOKEN = "__BUILDER_TOKEN__";</script>
+<script src="/builder.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">KOKET <span>Film Builder</span></div>
+  <div class="stock-head">
+    <input id="title" class="title-input" placeholder="Stock name" spellcheck="false" aria-label="Stock name">
+    <span id="lookId" class="look-id" title="The look's id: a film roll in the game names it (m_sLook)"></span>
+  </div>
+  <div class="actions">
+    <span id="unsaved" class="unsaved" hidden></span>
+    <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+    <button id="revert" title="Back to this stock as saved">Revert</button>
+    <button id="save" class="primary" title="Write every stock to looks.json (Ctrl+S)">Save</button>
+  </div>
+</header>
+
+<main>
+  <aside class="left">
+    <section class="stocks-sec">
+      <div class="sec-head">
+        <h2>Stocks</h2>
+        <div class="sec-actions">
+          <button id="dup" title="A new stock, starting from the selected one">Duplicate</button>
+          <button id="del" title="Delete the selected stock">Delete</button>
+        </div>
+      </div>
+      <ul id="stocks" class="stocks"></ul>
+    </section>
+    <section class="samples-sec">
+      <div class="sec-head">
+        <h2>Negatives</h2>
+        <select id="filter" aria-label="Show">
+          <option value="all">All</option>
+          <option value="c41">Colour</option>
+          <option value="bw">B&amp;W</option>
+          <option value="positive">Positives</option>
+        </select>
+      </div>
+      <ul id="samples" class="samples"></ul>
+      <p class="hint" id="samplesHint">Drop JPEGs anywhere to add them.</p>
+    </section>
+  </aside>
+
+  <section class="viewer">
+    <div class="view-bar">
+      <div class="seg" role="group" aria-label="Zoom">
+        <button id="fit" class="on" title="Fit (F)">Fit</button>
+        <button id="one" title="Actual pixels (F)">1:1</button>
+      </div>
+      <button id="before" title="Hold B: the plain positive, no look">Before</button>
+      <button id="savedBtn" title="Hold V: this stock as saved">Saved</button>
+      <button id="exact" title="Render with the hub's own developer (E)">Exact print</button>
+      <span id="viewInfo" class="view-info"></span>
+    </div>
+    <div id="stage" class="stage">
+      <div id="frame" class="frame" hidden>
+        <canvas id="canvas"></canvas>
+        <img id="exactImg" alt="" hidden>
+      </div>
+      <div id="badge" class="badge" hidden></div>
+      <div id="empty" class="empty">Pick a negative on the left, or drop JPEGs here.</div>
+    </div>
+    <div class="status-bar">
+      <span id="status"></span>
+      <button id="parity" class="link" title="Compare the live preview with the hub's developer, grain off">Check preview accuracy</button>
+    </div>
+  </section>
+
+  <aside class="right" id="params"></aside>
+</main>
+
+<div id="drop" class="drop" hidden><div>Drop JPEGs to add them</div></div>
+</body>
+</html>

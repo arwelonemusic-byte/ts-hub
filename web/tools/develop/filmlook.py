@@ -1,43 +1,40 @@
 """Film-print look for TS photos (the KOKET film stocks' processing).
 
 Usage: python -I filmlook.py <in.jpg> <out.jpg> <look> [seed]
-Looks: portra, gold, trix, none (grain only)
+Looks: the ids in looks.json (portra, gold, trix, none = grain only, plus any made with the Film Builder)
 develop.py calls `develop()` on a positive it has just inverted from a negative.
 Deps: numpy, pillow, opencv-python-headless (blur, HSV), scipy (the tone curve) — see requirements.txt.
 """
-import sys, zlib
+import json, os, sys, zlib
 import numpy as np
 import cv2
 from PIL import Image
 
-LOOKS = {
-    # Soft professional colour negative: lifted blacks, gentle shoulder, muted olive greens,
-    # cool shadows / warm highlights, fine grain.
-    "portra": dict(
-        curve=[(0, .055), (.10, .125), (.30, .325), (.50, .53), (.75, .77), (.90, .89), (1, .95)],
-        wb=(1.02, 1.0, 0.97), sat=0.90,
-        green_sat=0.74, green_shift=-9, sky_sat=0.95, sky_shift=-4,
-        shadow_tint=(-0.012, 0.004, 0.018), highlight_tint=(0.020, 0.008, -0.016),
-        halation=0.20, soft=0.55, grain=0.026, grain_size=0.75, chroma_grain=0.30, mono=False),
-    # Warm 90s consumer film (Gold/Superia feel): punchier, yellow-green cast, more grain.
-    "gold": dict(
-        curve=[(0, .035), (.15, .13), (.35, .345), (.55, .585), (.80, .845), (1, .97)],
-        wb=(1.05, 1.01, 0.90), sat=1.02,
-        green_sat=0.82, green_shift=-14, sky_sat=0.95, sky_shift=-3,
-        shadow_tint=(0.006, 0.0, 0.020), highlight_tint=(0.035, 0.020, -0.030),
-        halation=0.28, soft=0.65, grain=0.040, grain_size=0.9, chroma_grain=0.40, mono=False),
-    # Black-and-white Tri-X style: orange-filter mix (dark skies), firm contrast, coarse grain.
-    "trix": dict(
-        curve=[(0, .04), (.10, .085), (.30, .30), (.55, .585), (.80, .835), (1, .96)],
-        wb=(1, 1, 1), sat=0.0, mono_mix=(0.34, 0.56, 0.10),
-        green_sat=1, green_shift=0, sky_sat=1, sky_shift=0,
-        shadow_tint=(0, 0, 0), highlight_tint=(0.010, 0.006, -0.004),
-        halation=0.0, soft=0.6, grain=0.036, grain_size=0.85, chroma_grain=0.0, mono=True),
-    "none": dict(
-        curve=[(0, 0), (1, 1)], wb=(1, 1, 1), sat=1, green_sat=1, green_shift=0, sky_sat=1, sky_shift=0,
-        shadow_tint=(0, 0, 0), highlight_tint=(0, 0, 0), halation=0, soft=0.55, grain=0.030,
-        grain_size=0.75, chroma_grain=0.30, mono=False),
-}
+LOOKS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "looks.json")
+
+# A look's fields in the order looks.json keeps them (title and notes are for the Film Builder only).
+LOOK_FIELDS = ["title", "notes", "mono", "curve", "wb", "sat", "mono_mix", "green_sat", "green_shift", "sky_sat",
+               "sky_shift", "shadow_tint", "highlight_tint", "halation", "soft", "grain", "grain_size", "chroma_grain",
+               "grain_floor", "grain_center", "grain_width"]
+
+
+def load_looks(path=LOOKS_FILE):
+    """The film looks by id (looks.json, edited with the Film Builder: builder.py)."""
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def dump_looks(looks):
+    """looks.json text: one look per block, one field per line, in LOOK_FIELDS order."""
+    blocks = []
+    for look_id, look in looks.items():
+        fields = [f for f in LOOK_FIELDS if f in look] + [f for f in look if f not in LOOK_FIELDS]
+        body = ",\n".join(f"    {json.dumps(f)}: {json.dumps(look[f], ensure_ascii=False)}" for f in fields)
+        blocks.append(f"  {json.dumps(look_id)}: {{\n{body}\n  }}")
+    return "{\n" + ",\n".join(blocks) + "\n}\n"
+
+
+LOOKS = load_looks()
 
 
 def srgb_to_lin(x):
@@ -103,9 +100,10 @@ def process(path_in, path_out, look_name, seed=None):
     out.save(path_out, quality=92, subsampling=0)
 
 
-def develop(img, look_name, seed):
-    """An RGB float32 image (0..1, sRGB) in the stock's look, as uint8 RGB."""
-    look = LOOKS[look_name]
+def develop(img, look, seed):
+    """An RGB float32 image (0..1, sRGB) in a look (its id in LOOKS, or the look itself), as uint8 RGB."""
+    if isinstance(look, str):
+        look = LOOKS[look]
     hgt, wid = img.shape[:2]
     scale = max(hgt, wid) / 1500.0  # parameters are tuned for ~1500 px long side
 
@@ -142,10 +140,13 @@ def develop(img, look_name, seed):
     x = x + (1 - lum)[..., None] ** 2 * np.array(look["shadow_tint"], np.float32) \
           + lum[..., None] ** 2 * np.array(look["highlight_tint"], np.float32)
 
-    # 7. grain: strongest in the midtones, weaker in deep shadows and clean highlights
+    # 7. grain: full strength at grain_center, fading over grain_width either side to grain_floor (a share of the
+    #    full strength); 0.30 / 0.5 / 0.5 = strongest in the midtones, weaker in deep shadows and clean highlights
     if look["grain"] > 0:
         lum = np.clip(x @ np.array([0.2126, 0.7152, 0.0722], np.float32), 0, 1)
-        amp = look["grain"] * (0.30 + 0.70 * (1 - (2 * lum - 1) ** 2))
+        floor = look.get("grain_floor", 0.30)
+        d = (lum - look.get("grain_center", 0.5)) / look.get("grain_width", 0.5)
+        amp = look["grain"] * (floor + (1 - floor) * np.maximum(0, 1 - d * d))
         x = x + amp[..., None] * grain_field((hgt, wid), look["grain_size"] * scale, seed, look["chroma_grain"])
 
     return (np.clip(x, 0, 1) * 255 + 0.5).astype(np.uint8)

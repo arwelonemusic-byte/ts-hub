@@ -1,0 +1,372 @@
+"""Film Builder: a local editor for the KOKET film looks (looks.json beside this file).
+
+Usage: python -I web/tools/develop/builder.py [--port 8765] [--no-browser] [--samples DIR ...]
+
+Serves the editor (builder/) on http://127.0.0.1:<port>/ for this machine only. Sample negatives come from the game's
+and Workbench's TS_Photos folders (plus any --samples folder, or JPEGs dropped on the page); a JPEG without KOKET shot
+info is used as a plain positive. The page previews a look live on the GPU; "Exact print" renders it here with the
+hub's own developer (develop.py + filmlook.py), so what you see there is what the hub prints. Saving writes
+looks.json; the hub uses a look once looks.json is committed and deployed AND a film roll in the game names it
+(TS_FilmStockComponent.m_sLook).
+"""
+import argparse
+import hashlib
+import http.server
+import io
+import json
+import os
+import re
+import secrets
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+
+# Run with -I (isolated): the script's own folder is not on the path, so add it for develop / filmlook.
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import numpy as np  # noqa: E402
+from PIL import Image  # noqa: E402
+
+import develop  # noqa: E402
+import filmlook  # noqa: E402
+
+STATIC = os.path.join(HERE, "builder")
+STATIC_FILES = {"/": ("index.html", "text/html; charset=utf-8"),
+                "/builder.js": ("builder.js", "text/javascript; charset=utf-8"),
+                "/builder.css": ("builder.css", "text/css; charset=utf-8")}
+DOCS = os.path.join(os.path.expanduser("~"), "Documents", "My Games")
+DEFAULT_SAMPLE_DIRS = [("Game", os.path.join(DOCS, "ArmaReforger", "profile", "TS_Photos")),
+                       ("Workbench", os.path.join(DOCS, "ArmaReforgerWorkbench", "profile", "TS_Photos"))]
+MAX_SAMPLES = 400
+MAX_UPLOAD = 20 * 1024 * 1024
+THUMB_SIDE = 240
+LOOK_ID = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
+# Look fields the editor may set: number fields with their sane range, 3-vectors with theirs.
+NUMBERS = {"sat": (0, 3), "green_sat": (0, 3), "green_shift": (-90, 90), "sky_sat": (0, 3), "sky_shift": (-90, 90),
+           "halation": (0, 2), "soft": (0, 5), "grain": (0, 0.3), "grain_size": (0.1, 5), "chroma_grain": (0, 1),
+           "grain_floor": (0, 1), "grain_center": (0, 1), "grain_width": (0.05, 2)}
+VECTORS = {"wb": (0.5, 2), "shadow_tint": (-0.3, 0.3), "highlight_tint": (-0.3, 0.3), "mono_mix": (-1, 2)}
+
+
+class Samples:
+    """The negatives the page can preview: files in the sample folders, and JPEGs dropped on the page."""
+
+    def __init__(self, folders):
+        self.folders = folders
+        self.files = {}      # id -> {"path", ...entry}
+        self.uploads = {}    # id -> {"data", ...entry}
+        self.thumbs = {}     # (id, mtime) -> jpeg bytes
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def describe(data):
+        """What the page needs to know about a JPEG: negative kind, base, look, stock (or a plain positive)."""
+        try:
+            info = develop.shot_info(data)
+        except develop.Refused:
+            return {"kind": "positive", "look": "", "stock": "", "base": ""}
+        return {"kind": info["neg"], "look": info["look"], "stock": info.get("stock", ""),
+                "base": "".join(f"{c:02X}" for c in info["baseRgb"]), "baseRgb": info["baseRgb"],
+                "exposure": info.get("exposure", ""), "taken": info.get("taken", "")}
+
+    def scan(self):
+        found = []
+        for label, folder in self.folders:
+            try:
+                names = os.listdir(folder)
+            except OSError:
+                continue
+            for name in names:
+                if not name.lower().endswith((".jpg", ".jpeg")):
+                    continue
+                path = os.path.join(folder, name)
+                try:
+                    mtime = os.path.getmtime(path)
+                except OSError:
+                    continue
+                found.append((mtime, label, path, name))
+        found.sort(reverse=True)
+        entries = []
+        with self.lock:
+            for mtime, label, path, name in found[:MAX_SAMPLES]:
+                sample_id = "f" + hashlib.sha1(path.encode("utf-8")).hexdigest()[:12]
+                known = self.files.get(sample_id)
+                if not known or known["mtime"] != mtime:
+                    try:
+                        with open(path, "rb") as f:
+                            head = f.read(65536)
+                    except OSError:
+                        continue
+                    known = {"id": sample_id, "name": name, "folder": label, "mtime": mtime, "path": path,
+                             **self.describe(head)}
+                    self.files[sample_id] = known
+                entries.append({k: v for k, v in known.items() if k != "path"})
+            entries += [{k: v for k, v in u.items() if k != "data"} for u in self.uploads.values()]
+        return entries
+
+    def add_upload(self, name, data):
+        sample_id = "u" + hashlib.sha1(data).hexdigest()[:12]
+        entry = {"id": sample_id, "name": name, "folder": "Dropped", "mtime": time.time(), **self.describe(data)}
+        with self.lock:
+            self.uploads[sample_id] = {**entry, "data": data}
+        return entry
+
+    def get(self, sample_id):
+        """(entry, bytes) of a sample, or (None, None)."""
+        with self.lock:
+            if sample_id in self.uploads:
+                u = self.uploads[sample_id]
+                return u, u["data"]
+            entry = self.files.get(sample_id)
+        if not entry:
+            return None, None
+        with open(entry["path"], "rb") as f:
+            return entry, f.read()
+
+    def thumb(self, sample_id):
+        entry, data = self.get(sample_id)
+        if not entry:
+            return None
+        key = (sample_id, entry["mtime"])
+        if key in self.thumbs:
+            return self.thumbs[key]
+        img = Image.open(io.BytesIO(data))
+        img.draft("RGB", (THUMB_SIDE * 2, THUMB_SIDE * 2))
+        img = img.convert("RGB")
+        img.thumbnail((THUMB_SIDE, THUMB_SIDE), Image.LANCZOS)
+        rgb = np.asarray(img)
+        if entry["kind"] != "positive":
+            rgb = (develop.positive(rgb, {"baseRgb": entry["baseRgb"], "neg": entry["kind"]}) * 255 + 0.5).astype(np.uint8)
+        buf = io.BytesIO()
+        Image.fromarray(rgb).save(buf, "JPEG", quality=82)
+        self.thumbs[key] = buf.getvalue()
+        return self.thumbs[key]
+
+
+def plain_positive(entry, data):
+    """A sample's positive as the developer sees it (float32 RGB 0..1, at most develop.MAX_SIDE)."""
+    pixels = develop.decode(data)
+    if entry["kind"] == "positive":
+        return pixels.astype(np.float32) / 255.0
+    return develop.positive(pixels, {"baseRgb": entry["baseRgb"], "neg": entry["kind"]})
+
+
+def check_look(look):
+    """A cleaned copy of one look from the page, or raises ValueError naming what is wrong."""
+    if not isinstance(look, dict):
+        raise ValueError("not an object")
+    out = {}
+    for field in ("title", "notes"):
+        value = look.get(field, "")
+        if not isinstance(value, str) or len(value) > 2000:
+            raise ValueError(f"{field}: text expected")
+        if value:
+            out[field] = value
+    out["mono"] = bool(look.get("mono", False))
+    curve = look.get("curve")
+    if not isinstance(curve, list) or not 2 <= len(curve) <= 24:
+        raise ValueError("curve: 2..24 points expected")
+    points = []
+    for p in curve:
+        if not (isinstance(p, list) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p)):
+            raise ValueError("curve: [x, y] pairs expected")
+        if not (0 <= p[0] <= 1 and 0 <= p[1] <= 1):
+            raise ValueError("curve: values must be 0..1")
+        points.append([p[0], p[1]])
+    xs = [p[0] for p in points]
+    if xs[0] != 0 or xs[-1] != 1 or any(b <= a for a, b in zip(xs, xs[1:])):
+        raise ValueError("curve: x must run from 0 to 1, strictly increasing")
+    out["curve"] = points
+    for field, (lo, hi) in VECTORS.items():
+        if field == "mono_mix" and field not in look:
+            if out["mono"]:
+                raise ValueError("mono_mix: needed for a black-and-white look")
+            continue
+        v = look.get(field)
+        if not (isinstance(v, list) and len(v) == 3 and all(isinstance(c, (int, float)) and lo <= c <= hi for c in v)):
+            raise ValueError(f"{field}: three numbers in {lo}..{hi} expected")
+        out[field] = list(v)
+    for field, (lo, hi) in NUMBERS.items():
+        v = look.get(field)
+        if not (isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi):
+            raise ValueError(f"{field}: a number in {lo}..{hi} expected")
+        out[field] = v
+    # Keep the file's field order
+    return {f: out[f] for f in filmlook.LOOK_FIELDS if f in out}
+
+
+def check_looks(looks):
+    if not isinstance(looks, dict) or not looks:
+        raise ValueError("no looks")
+    cleaned = {}
+    for look_id, look in looks.items():
+        if not LOOK_ID.match(look_id):
+            raise ValueError(f"{look_id}: an id is a-z, 0-9 and _, starting with a letter")
+        try:
+            cleaned[look_id] = check_look(look)
+        except ValueError as e:
+            raise ValueError(f"{look_id}: {e}") from None
+    return cleaned
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "FilmBuilder/1"
+
+    def log_message(self, fmt, *args):  # quiet: only errors are printed
+        pass
+
+    # -- plumbing ------------------------------------------------------------------------------------------------
+    def allowed_host(self):
+        port = self.server.server_address[1]
+        return self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    def authorised(self, query):
+        token = self.headers.get("X-Builder-Token") or query.get("t", [""])[0]
+        return secrets.compare_digest(token, self.server.token)
+
+    def send(self, status, body=b"", content_type="application/json", headers=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        elif isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_body(self, limit):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > limit:
+            raise ValueError("too big")
+        return self.rfile.read(length)
+
+    def route(self, method):
+        url = urllib.parse.urlsplit(self.path)
+        query = urllib.parse.parse_qs(url.query)
+        if not self.allowed_host():
+            return self.send(403, {"error": "host"})
+        if method == "GET" and url.path in STATIC_FILES:
+            name, content_type = STATIC_FILES[url.path]
+            with open(os.path.join(STATIC, name), "rb") as f:
+                body = f.read()
+            if name == "index.html":
+                body = body.replace(b"__BUILDER_TOKEN__", self.server.token.encode())
+            return self.send(200, body, content_type)
+        if not url.path.startswith("/api/"):
+            return self.send(404, {"error": "not found"})
+        if not self.authorised(query):
+            return self.send(403, {"error": "token"})
+        try:
+            handler = getattr(self, f"api_{method.lower()}_{url.path[5:].replace('/', '_')}", None)
+            if not handler:
+                return self.send(404, {"error": "not found"})
+            return handler(query)
+        except ValueError as e:
+            return self.send(400, {"error": str(e)})
+        except Exception as e:  # the editor stays up whatever one request does
+            print(f"[builder] {method} {url.path}: {type(e).__name__}: {e}", file=sys.stderr)
+            return self.send(500, {"error": f"{type(e).__name__}: {e}"})
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+    def do_PUT(self):
+        self.route("PUT")
+
+    # -- API -----------------------------------------------------------------------------------------------------
+    def api_get_looks(self, query):
+        self.send(200, {"looks": filmlook.load_looks(), "file": filmlook.LOOKS_FILE})
+
+    def api_put_looks(self, query):
+        looks = check_looks(json.loads(self.read_body(4 * 1024 * 1024)).get("looks"))
+        text = filmlook.dump_looks(looks)
+        tmp = filmlook.LOOKS_FILE + ".part"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp, filmlook.LOOKS_FILE)
+        filmlook.LOOKS = filmlook.load_looks()
+        self.send(200, {"looks": filmlook.LOOKS})
+
+    def api_get_samples(self, query):
+        self.send(200, {"samples": self.server.samples.scan(),
+                        "folders": [{"label": label, "path": path, "exists": os.path.isdir(path)}
+                                    for label, path in self.server.samples.folders]})
+
+    def api_get_thumb(self, query):
+        body = self.server.samples.thumb(query.get("id", [""])[0])
+        if body is None:
+            return self.send(404, {"error": "no such sample"})
+        self.send(200, body, "image/jpeg")
+
+    def api_get_pixels(self, query):
+        """The sample exactly as the developer decodes it: raw RGB bytes (X-Width / X-Height)."""
+        entry, data = self.server.samples.get(query.get("id", [""])[0])
+        if not entry:
+            return self.send(404, {"error": "no such sample"})
+        pixels = np.ascontiguousarray(develop.decode(data))
+        self.send(200, pixels.tobytes(), "application/octet-stream",
+                  {"X-Width": str(pixels.shape[1]), "X-Height": str(pixels.shape[0])})
+
+    def api_post_upload(self, query):
+        name = os.path.basename(query.get("name", ["dropped.jpg"])[0])[:120]
+        data = self.read_body(MAX_UPLOAD)
+        if data[:2] != b"\xff\xd8":
+            raise ValueError("not a JPEG")
+        self.send(200, self.server.samples.add_upload(name, data))
+
+    def api_post_render(self, query):
+        """The print the hub would make of a sample in the look sent (JPEG q92 4:4:4 like the hub, or lossless PNG)."""
+        req = json.loads(self.read_body(1024 * 1024))
+        entry, data = self.server.samples.get(req.get("id", ""))
+        if not entry:
+            return self.send(404, {"error": "no such sample"})
+        look = check_look(req.get("look"))
+        started = time.perf_counter()
+        rgb = filmlook.develop(plain_positive(entry, data), look, develop.seed_of(data))
+        ms = round((time.perf_counter() - started) * 1000)
+        buf = io.BytesIO()
+        if req.get("format") == "png":
+            Image.fromarray(rgb).save(buf, "PNG", compress_level=1)
+            content_type = "image/png"
+        else:
+            Image.fromarray(rgb).save(buf, "JPEG", quality=92, subsampling=0)
+            content_type = "image/jpeg"
+        self.send(200, buf.getvalue(), content_type, {"X-Render-Ms": str(ms)})
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Film Builder: edit the KOKET film looks (looks.json)")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-browser", action="store_true", help="don't open the page")
+    parser.add_argument("--samples", action="append", default=[], metavar="DIR", help="another folder of negatives")
+    args = parser.parse_args()
+
+    folders = DEFAULT_SAMPLE_DIRS + [(os.path.basename(os.path.normpath(d)) or d, os.path.abspath(d)) for d in args.samples]
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    server.token = secrets.token_urlsafe(24)
+    server.samples = Samples(folders)
+    url = f"http://127.0.0.1:{args.port}/"
+    print(f"Film Builder: {url}  (looks: {filmlook.LOOKS_FILE})")
+    for label, path in folders:
+        print(f"  samples [{label}] {path}{'' if os.path.isdir(path) else '  (not found)'}")
+    print("Ctrl+C to stop.", flush=True)
+    if not args.no_browser:
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

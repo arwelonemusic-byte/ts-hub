@@ -73,21 +73,35 @@ def shot_info(data):
     return info
 
 
-def develop(data, info):
-    """The negative's bytes → the print as uint8 RGB."""
+def decode(data):
+    """A JPEG's pixels as uint8 RGB, at most MAX_SIDE on the long side (the size every print is developed at)."""
     img = Image.open(io.BytesIO(data))
     img.load()
     img = img.convert("RGB")
     if max(img.size) > MAX_SIDE:
         k = MAX_SIDE / max(img.size)
         img = img.resize((round(img.width * k), round(img.height * k)), Image.LANCZOS)
-    neg = np.asarray(img, dtype=np.float32)
+    return np.asarray(img)
+
+
+def positive(neg, info):
+    """Decoded negative pixels → the plain positive (float32 RGB 0..1), inverted with the negative's own base."""
+    neg = neg.astype(np.float32)
     base = np.maximum(np.array(info["baseRgb"], np.float32), 1)
     pos = 255.0 - neg * 255.0 / base
     if info["neg"] == "bw":
         pos = np.repeat(pos.mean(axis=2, keepdims=True), 3, axis=2)
-    pos = np.clip(pos / 255.0, 0, 1).astype(np.float32)
-    return filmlook.develop(pos, info["look"], zlib.crc32(data[:65536]))
+    return np.clip(pos / 255.0, 0, 1).astype(np.float32)
+
+
+def seed_of(data):
+    """The grain pattern's seed: the same negative always gets the same grain."""
+    return zlib.crc32(data[:65536])
+
+
+def develop(data, info, look=None):
+    """The negative's bytes → the print as uint8 RGB, in the shot's look (or the look given: the Film Builder)."""
+    return filmlook.develop(positive(decode(data), info), look or info["look"], seed_of(data))
 
 
 def save(rgb, path, quality, subsampling):
