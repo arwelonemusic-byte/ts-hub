@@ -2,7 +2,8 @@
 /*
  * Film Builder, the page. builder.py keeps looks.json and renders exact prints with the hub's own developer; this page
  * previews a look live on the GPU with the same steps as filmlook.develop(), in the same order and with the same maths:
- *   negative → positive (its own base) → linear → softness blur → halation → white balance → sRGB → B&W mix or the
+ *   negative → positive (its own base) → linear → softness blur → diffusion → vignette → halation → white balance → sRGB
+ *   → B&W mix or the
  *   greens/sky mutes (OpenCV's HSV) → tone curve (scipy's PCHIP, 4096-entry LUT) → split toning → grain.
  * Blurs use OpenCV's Gaussian kernel and border (reflect 101). Only the grain's random pattern differs from the print
  * (same strength, size, colour and tone weighting); "Check preview accuracy" compares the rest with grain off.
@@ -14,6 +15,7 @@ const LOOK_ID = /^[a-z][a-z0-9_]{0,31}$/;
 const DEFAULT_MONO_MIX = [0.34, 0.56, 0.1];
 // Fields a look in an older looks.json may lack, at the values the developer assumes for them
 const LOOK_DEFAULTS = {
+  diffusion: 0, diffusion_radius: 20, diffusion_threshold: 0.3,
   vignette: 0, vignette_radius: 0.5, vignette_smoothness: 0.5, grain_floor: 0.3, grain_center: 0.5, grain_width: 0.5,
 };
 
@@ -121,9 +123,11 @@ function roundHalfEven(v) {
   return Math.abs(v % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
 }
 
+const KERNEL_MAX = 2049; // the blur weights texture: a kernel's centre and one side, so radii up to 2048 px
+
 /** cv2.getGaussianKernel for cv2.GaussianBlur(float image, (0, 0), sigma): the centre and one side of it. */
 function gaussKernel(sigma) {
-  const n = Math.min(roundHalfEven(sigma * 4 * 2 + 1) | 1, 257);
+  const n = Math.min(roundHalfEven(sigma * 4 * 2 + 1) | 1, 2 * KERNEL_MAX - 1);
   const half = (n - 1) / 2;
   const s2 = -0.5 / (sigma * sigma);
   const f = new Float32Array(n);
@@ -209,7 +213,7 @@ const FRAG_BLUR = HEAD + `
 uniform sampler2D u_src;
 uniform ivec2 u_dir;
 uniform int u_r;
-uniform float u_k[129];
+uniform sampler2D u_k;   // the kernel's centre and one side, one weight per texel
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   ivec2 size = textureSize(u_src, 0);
@@ -221,9 +225,33 @@ void main() {
     int j = c + i;
     if (j < 0) j = -j;
     if (j >= n) j = 2 * n - 2 - j;
-    acc += u_k[abs(i)] * texelFetch(u_src, horizontal ? ivec2(j, p.y) : ivec2(p.x, j), 0);
+    acc += texelFetch(u_k, ivec2(abs(i), 0), 0).r * texelFetch(u_src, horizontal ? ivec2(j, p.y) : ivec2(p.x, j), 0);
   }
   o = acc;
+}`;
+
+// filmlook step 1a, diffusion: the light above the threshold, which the filter scatters (keeping its colour)
+const DIFFUSION = `
+uniform float u_dthr;
+vec3 scattered(vec3 l) {
+  float lum = dot(l, vec3(0.2126, 0.7152, 0.0722));
+  return l * (max(lum - u_dthr, 0.0) / max(lum, 1e-6));
+}
+`;
+const FRAG_DSRC = HEAD + DIFFUSION + `
+uniform sampler2D u_lin;
+void main() {
+  o = vec4(scattered(texelFetch(u_lin, ivec2(gl_FragCoord.xy), 0).rgb), 1.0);
+}`;
+// What leaves each pixel is replaced by the blurred halo of everything scattered.
+const FRAG_DMIX = HEAD + DIFFUSION + `
+uniform sampler2D u_lin;
+uniform sampler2D u_halo;
+uniform float u_diff;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 l = texelFetch(u_lin, p, 0).rgb;
+  o = vec4(l + u_diff * (texelFetch(u_halo, p, 0).rgb - scattered(l)), 1.0);
 }`;
 
 // filmlook.vignette_mask: the share of light reaching a pixel (symmetric, so the flipped rows don't matter).
@@ -369,12 +397,15 @@ class Engine {
       invert: this.program(FRAG_INVERT),
       blur: this.program(FRAG_BLUR),
       hi: this.program(FRAG_HI),
+      dsrc: this.program(FRAG_DSRC),
+      dmix: this.program(FRAG_DMIX),
       main: this.program(FRAG_MAIN),
     };
     this.fbos = new Map();
     this.sized = [];
     this.dummy = this.texture(1, 1, gl.RGBA32F, gl.RGBA, gl.FLOAT, new Float32Array(4));
     this.lutTex = this.texture(4096, 1, gl.R32F, gl.RED, gl.FLOAT, null);
+    this.kernTex = this.texture(KERNEL_MAX, 1, gl.R32F, gl.RED, gl.FLOAT, null);
     this.w = 0;
     this.h = 0;
     this.cache = {};
@@ -458,12 +489,13 @@ class Engine {
 
   /** src → dst through tmp; returns the std a unit white noise has after this blur (sum of squared weights, 2D). */
   blur(src, dst, tmp, sigma) {
+    const gl = this.gl;
     const k = gaussKernel(sigma);
     const r = k.length - 1;
-    const weights = new Float32Array(129);
-    weights.set(k);
-    this.pass(this.progs.blur, tmp, { u_src: ["tex", src], u_dir: ["iv2", [1, 0]], u_r: ["i", r], "u_k[0]": ["fv", weights] });
-    this.pass(this.progs.blur, dst, { u_src: ["tex", tmp], u_dir: ["iv2", [0, 1]], u_r: ["i", r], "u_k[0]": ["fv", weights] });
+    gl.bindTexture(gl.TEXTURE_2D, this.kernTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, k.length, 1, gl.RED, gl.FLOAT, k);
+    this.pass(this.progs.blur, tmp, { u_src: ["tex", src], u_dir: ["iv2", [1, 0]], u_r: ["i", r], u_k: ["tex", this.kernTex] });
+    this.pass(this.progs.blur, dst, { u_src: ["tex", tmp], u_dir: ["iv2", [0, 1]], u_r: ["i", r], u_k: ["tex", this.kernTex] });
     let sq = k[0] * k[0];
     for (let i = 1; i <= r; i++) sq += 2 * k[i] * k[i];
     return sq;
@@ -489,6 +521,9 @@ class Engine {
       this.neg = this.sizedTexture(gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE);
       this.lin = this.sizedTexture(...F4);
       this.soft = this.sizedTexture(...F4);
+      this.dsrc = this.sizedTexture(...F4);
+      this.dhalo = this.sizedTexture(...F4);
+      this.diff = this.sizedTexture(...F4);
       this.tmp4 = this.sizedTexture(...F4);
       this.hiTex = this.sizedTexture(...F1);
       this.glow = this.sizedTexture(...F1);
@@ -528,6 +563,24 @@ class Engine {
       lin = this.soft;
     } else if (this.cache.soft !== 0) {
       this.cache.soft = 0;
+      this.cache.glow = undefined;
+    }
+    // 1a. diffusion: the scattered light's halo, mixed back in
+    if (look.diffusion > 0) {
+      const diffKey = JSON.stringify([soft, look.diffusion, look.diffusion_radius, look.diffusion_threshold]);
+      if (this.cache.diff !== diffKey) {
+        const thr = { u_dthr: ["f", look.diffusion_threshold] };
+        this.pass(this.progs.dsrc, this.dsrc, { u_lin: ["tex", lin], ...thr });
+        this.blur(this.dsrc, this.dhalo, this.tmp4, look.diffusion_radius * scale);
+        this.pass(this.progs.dmix, this.diff, {
+          u_lin: ["tex", lin], u_halo: ["tex", this.dhalo], u_diff: ["f", look.diffusion], ...thr,
+        });
+        this.cache.diff = diffKey;
+        this.cache.glow = undefined;
+      }
+      lin = this.diff;
+    } else if (this.cache.diff !== null) {
+      this.cache.diff = null;
       this.cache.glow = undefined;
     }
     // 1b. vignette (applied in the shaders), on the light before halation sees it
@@ -1127,6 +1180,18 @@ const GROUPS = [
     title: "Optics",
     note: "Softness: blur in pixels at 1500 px wide. Halation: the red-orange glow around bright highlights.",
     rows: [["soft", null, "Softness", 0, 2, 0.05], ["halation", null, "Halation", 0, 0.6, 0.01]],
+  },
+  {
+    title: "Diffusion filter",
+    note: "A soft-focus filter (Softar, Pro-Mist) in front of the lens: light brighter than 'Threshold' scatters into a "
+      + "wide halo, so bright areas spill into the dark around them and the frame loses contrast. Amount: the share of "
+      + "that light scattered. Spread: the halo's blur in pixels at 1500 px wide. Threshold: linear brightness where "
+      + "scattering starts (0 = all light, like a white mist filter; 0.2-0.4 = mostly sky and highlights).",
+    rows: [
+      ["diffusion", null, "Amount", 0, 1, 0.01],
+      ["diffusion_radius", null, "Spread", 2, 60, 0.5],
+      ["diffusion_threshold", null, "Threshold", 0, 0.9, 0.01],
+    ],
   },
   {
     title: "Vignette",

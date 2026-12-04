@@ -14,8 +14,10 @@ LOOKS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "looks.jso
 
 # A look's fields in the order looks.json keeps them (title and notes are for the Film Builder only).
 LOOK_FIELDS = ["title", "notes", "mono", "curve", "wb", "sat", "mono_mix", "green_sat", "green_shift", "sky_sat",
-               "sky_shift", "shadow_tint", "highlight_tint", "halation", "soft", "vignette", "vignette_radius",
-               "vignette_smoothness", "grain", "grain_size", "chroma_grain", "grain_floor", "grain_center", "grain_width"]
+               "sky_shift", "shadow_tint", "highlight_tint", "halation", "soft", "diffusion", "diffusion_radius",
+               "diffusion_threshold", "vignette", "vignette_radius", "vignette_smoothness", "grain", "grain_size",
+               "chroma_grain", "grain_floor", "grain_center", "grain_width"]
+LUM = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 
 def load_looks(path=LOOKS_FILE):
@@ -127,6 +129,17 @@ def develop(img, look, seed):
     # 1. lens/film softness (game renders are razor sharp and aliased)
     if look["soft"] > 0:
         lin = cv2.GaussianBlur(lin, (0, 0), look["soft"] * scale)
+
+    # 1a. diffusion: a soft-focus filter (Softar / Pro-Mist) in front of the lens scatters a share of the light into a
+    #     wide halo: bright areas spill into the dark around them and the whole frame loses contrast. Only the light
+    #     above diffusion_threshold (linear luminance; 0 = all of it) scatters, keeping its colour, and what spills out
+    #     of a pixel is taken from it, so the frame's total light stays the same.
+    if look.get("diffusion", 0) > 0:
+        lum = lin @ LUM
+        above = np.maximum(lum - np.float32(look.get("diffusion_threshold", 0.3)), 0) / np.maximum(lum, np.float32(1e-6))
+        src = lin * above[..., None]
+        halo = cv2.GaussianBlur(src, (0, 0), look.get("diffusion_radius", 20) * scale)
+        lin = lin + np.float32(look["diffusion"]) * (halo - src)
 
     # 1b. vignette: the lens' light falloff towards the corners, on the light itself (before the film responds)
     if look.get("vignette", 0) > 0:

@@ -357,12 +357,22 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   per-run token. Vignette (2026-12-04): `vignette` (light lost at full falloff, 0 = off) / `vignette_radius` /
   `vignette_smoothness` (half-diagonals from the centre, 1 = the corners; smoothstep), applied in linear light right
   after the softness blur and before halation (filmlook `vignette_mask`, the builder's `VIGNETTE` GLSL in both the
-  halation-source and main passes); every stock shipped at 0, prints byte-identical. Grain tone weighting is now three look fields (`grain_floor` / `grain_center` / `grain_width`,
+  halation-source and main passes); every stock shipped at 0, prints byte-identical. Diffusion (2026-12-04, for
+  KOKET Tuman 400): a soft-focus-filter glow, filmlook step 1a (after softness, before the vignette): the light above
+  `diffusion_threshold` (linear luminance, 0 = all light) scatters keeping its colour, is Gaussian-blurred by
+  `diffusion_radius` × scale and mixed back by `diffusion` as `lin + k·(halo − src)`, so the frame's total light is
+  conserved (halation, by contrast, only adds light above a fixed 0.55). Builder: `FRAG_DSRC`/`FRAG_DMIX` passes, and
+  blur weights now come from a 1-row R32F texture instead of a 129-float uniform array, so kernels reach 2048 px
+  radius (the old cap was 128, under a 40 px spread at 2400 px). Parity re-measured: 0.03 mean / 1 max on Tuman,
+  Khrom and a 60 px all-light stress case. Every other stock shipped at `diffusion` 0. Grain tone weighting is now three look fields (`grain_floor` / `grain_center` / `grain_width`,
   defaults 0.30 / 0.5 / 0.5 = the old fixed formula; prints verified byte-identical before/after the move). A new look
   reaches players only when looks.json is committed + deployed AND a film roll in the game names its id
   (`TS_FilmStockComponent.m_sLook`); the game decides B&W vs colour from the look id (`TS_PhotoNegative.KindFor`:
-  only `trix` is B&W), so a new B&W look also needs that game change, and new stock names want `koket.stock.*` /
-  `koket.look.*` RU labels in `i18n.ts`.
+  `trix` and `kino` are B&W), so a new B&W look also needs that game change, and new stock names want `koket.stock.*` /
+  `koket.look.*` RU labels in `i18n.ts`. A B&W look's `mono_mix` only shows on colour samples in the builder: the
+  game bakes the orange mix (.34/.56/.10) into every B&W negative, so B&W stocks differ after the mix (curve, tint,
+  optics, grain). Stocks so far: Portret 400 `portra`, Zoloto 200 `gold`, Khrom 100 `chrome`, Pan 400 `trix`,
+  Tuman 400 `kino` (Туман; ORWO N74 / Berlin Kino through a soft-focus filter, cool shadows).
 - **Briefings are sections** (`Briefing.sections`, plus optional `sides` for За кого / Против кого), as authors write
   them in the catalogue. A section body is plain text: blank lines split paragraphs, "- " lines are list items, and
   list items under «Задачи» get the numbered badges.

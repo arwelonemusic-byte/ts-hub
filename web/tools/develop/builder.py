@@ -48,7 +48,8 @@ LOOK_ID = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 
 # Look fields the editor may set: number fields with their sane range, 3-vectors with theirs.
 NUMBERS = {"sat": (0, 3), "green_sat": (0, 3), "green_shift": (-90, 90), "sky_sat": (0, 3), "sky_shift": (-90, 90),
-           "halation": (0, 2), "soft": (0, 5), "vignette": (0, 1), "vignette_radius": (0, 3),
+           "halation": (0, 2), "soft": (0, 5), "diffusion": (0, 1), "diffusion_radius": (1, 80),
+           "diffusion_threshold": (0, 0.95), "vignette": (0, 1), "vignette_radius": (0, 3),
            "vignette_smoothness": (0, 3), "grain": (0, 0.3), "grain_size": (0.1, 5), "chroma_grain": (0, 1),
            "grain_floor": (0, 1), "grain_center": (0, 1), "grain_width": (0.05, 2)}
 VECTORS = {"wb": (0.5, 2), "shadow_tint": (-0.3, 0.3), "highlight_tint": (-0.3, 0.3), "mono_mix": (-1, 2)}
