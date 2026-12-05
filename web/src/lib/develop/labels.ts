@@ -10,6 +10,13 @@ export function stockLabel(t: T, stock: string, look: string): string {
   return stock || look;
 }
 
+/** «красный светофильтр»: a lens filter by its id, else the id as it is. */
+export function filterLabel(t: T, filter: string): string {
+  const key = `koket.filter.${filter}`;
+  const label = t(key);
+  return label !== key ? label : filter;
+}
+
 /** «5 декабря, 18:40» (MSK), for when a gallery goes away. */
 export function untilLabel(iso: string, locale: Locale): string {
   const day = Number(dayOfMonth(iso));

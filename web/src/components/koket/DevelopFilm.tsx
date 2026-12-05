@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import type { DevelopStatus } from "@/lib/develop/jobs";
-import { stockLabel, untilLabel } from "@/lib/develop/labels";
+import { filterLabel, stockLabel, untilLabel } from "@/lib/develop/labels";
 import { MAX_FRAMES, MAX_NEGATIVE_BYTES, readShot, SHOT_HEAD_BYTES, type ShotInfo } from "@/lib/develop/shot";
 import { longDate } from "@/lib/format";
 import { makeT, plural, type Locale } from "@/lib/i18n";
@@ -215,6 +215,7 @@ export function DevelopFilm({ locale, initialJobs }: { locale: Locale; initialJo
                         {stockLabel(t, n.shot.stock, n.shot.look)}
                       </span>
                     </div>
+                    {n.shot.filter && <div className="type-caption text-fg-secondary">{filterLabel(t, n.shot.filter)}</div>}
                     <button
                       type="button"
                       onClick={() => remove(n.id)}

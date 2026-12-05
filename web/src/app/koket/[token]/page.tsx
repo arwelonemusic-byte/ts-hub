@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { KoketGallery } from "@/components/koket/KoketGallery";
 import { KoketHeader } from "@/components/koket/KoketHeader";
 import { getGallery } from "@/lib/develop/jobs";
-import { stockLabel } from "@/lib/develop/labels";
+import { filterLabel, stockLabel } from "@/lib/develop/labels";
 import { getT } from "@/lib/i18n-server";
 import type { GamePhoto } from "@/lib/types";
 import { getViewer } from "@/lib/viewer";
@@ -29,7 +29,7 @@ export default async function KoketGalleryPage({ params }: PageProps<"/koket/[to
     height: p.height,
     takenAt: p.taken || gallery.createdAt,
     photographer: viewer.name,
-    film: `KOKET ${stockLabel(t, p.stock, p.look)}`,
+    film: `KOKET ${stockLabel(t, p.stock, p.look)}${p.filter ? ` · ${filterLabel(t, p.filter)}` : ""}`,
     frame: p.exposure || undefined,
     roll: p.roll || undefined,
   }));

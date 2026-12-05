@@ -146,6 +146,7 @@ def main(job):
                 "exposure": int(info["exposure"]) if info.get("exposure", "").isdigit() else 0,
                 "roll": int(info["roll"]) if info.get("roll", "").isdigit() else 0,
                 "taken": info.get("taken", ""),
+                "filter": info.get("filter", ""),
             })
         except Refused as e:
             refused.append({"source": name, "reason": str(e)})

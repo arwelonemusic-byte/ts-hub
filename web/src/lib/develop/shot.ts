@@ -2,6 +2,7 @@
  * A KOKET negative's shot info (TS Props and Toys photo camera, TS_PhotoShotInfo): the camera writes it into the
  * JPEG as a COM segment, "look=portra;stock=koket_portret_400;exposure=12;roll=36;taken=2026-12-04T14:05:33Z;
  * neg=c41;base=EBA569". `neg` + `base` mark a negative (c41 colour, bw black and white) and how to invert it.
+ * A lens filter adds "filter=red;ft=880:80:10" (already baked into the negative by the camera; shown only).
  * No Node imports: the page reads the files in the browser with the same code before uploading them.
  */
 
@@ -19,6 +20,8 @@ export interface ShotInfo {
   negative: NegativeKind;
   /** RRGGBB */
   base: string;
+  /** Lens filter id (red, yellow, green), "" without one. */
+  filter: string;
 }
 
 /** Why a file can't be developed. */
@@ -68,6 +71,7 @@ export function readShot(bytes: Uint8Array): ShotInfo | ShotRefusal {
     taken: v.taken ?? "",
     negative: v.neg,
     base: v.base.toUpperCase(),
+    filter: v.filter ?? "",
   };
 }
 

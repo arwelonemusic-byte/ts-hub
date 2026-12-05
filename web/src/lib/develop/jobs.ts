@@ -73,6 +73,8 @@ export interface DevelopedPhoto {
   exposure: number;
   roll: number;
   taken: string;
+  /** Lens filter id, "" or absent without one (galleries developed before filters have none). */
+  filter?: string;
   /** The negative's name as uploaded. */
   name: string;
 }

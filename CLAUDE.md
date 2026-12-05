@@ -373,6 +373,11 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   game bakes the orange mix (.34/.56/.10) into every B&W negative, so B&W stocks differ after the mix (curve, tint,
   optics, grain). Stocks so far: Portret 400 `portra`, Zoloto 200 `gold`, Khrom 100 `chrome`, Pan 400 `trix`,
   Tuman 400 `kino` (Туман; ORWO N74 / Berlin Kino through a soft-focus filter, cool shadows).
+  **Lens filters** (red / yellow / green screw-on camera attachments, 2026-12-05) are baked into the negative by the
+  game too: the shot info carries `filter=<id>;ft=R:G:B` (transmission in ‰), B&W mix becomes m·T/Σ(m·T), colour
+  gets T/luma(T) in linear light (a red filter on colour film = a red photo). The hub only DISPLAYS it: `develop.py`
+  copies `filter` into the manifest, the print's film line reads «KOKET Пан 400 · красный светофильтр»
+  (`filterLabel`, `koket.filter.<id>`), the contact sheet shows it under the stock chip.
 - **Briefings are sections** (`Briefing.sections`, plus optional `sides` for За кого / Против кого), as authors write
   them in the catalogue. A section body is plain text: blank lines split paragraphs, "- " lines are list items, and
   list items under «Задачи» get the numbered badges.
