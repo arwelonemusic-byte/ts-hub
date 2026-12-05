@@ -8,8 +8,10 @@ and Workbench's TS_Photos folders (plus any --samples folder, or JPEGs dropped o
 info is used as a plain positive. The page previews a look live on the GPU; "Exact print" renders it here with the
 hub's own developer (develop.py + filmlook.py), so what you see there is what the hub prints. Saving writes
 looks.json; the hub uses a look once looks.json is committed and deployed AND a film roll in the game names it
-(TS_FilmStockComponent.m_sLook). The Lens panel edits lens.json, the lens' edge blur shared by every stock: it applies
-to negatives whose shot info names the lens (the camera since 2026-12-05; older ones have the game's blur baked in).
+(TS_FilmStockComponent.m_sLook). The Lens panel edits lens.json, each lens' edge blur (by the shot info's lens id,
+shared by every stock): it shows the profile of the sample's lens, and applies to negatives whose shot info names a
+lens there (the camera since 2026-12-05). None for "lens=none" (no lens on the camera, the lensless blur baked in),
+an unknown lens, or older negatives without the key (the game's blur baked in).
 """
 import argparse
 import hashlib
@@ -46,6 +48,7 @@ MAX_SAMPLES = 400
 MAX_UPLOAD = 20 * 1024 * 1024
 THUMB_SIDE = 240
 LOOK_ID = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+LENS_ID = LOOK_ID  # the shot info's lens= value (helios44); never filmlook.NO_LENS
 
 # Look fields the editor may set: number fields with their sane range, 3-vectors with theirs.
 NUMBERS = {"sat": (0, 3), "green_sat": (0, 3), "green_shift": (-90, 90), "sky_sat": (0, 3), "sky_shift": (-90, 90),
@@ -54,7 +57,7 @@ NUMBERS = {"sat": (0, 3), "green_sat": (0, 3), "green_shift": (-90, 90), "sky_sa
            "vignette_smoothness": (0, 3), "grain": (0, 0.3), "grain_size": (0.1, 5), "chroma_grain": (0, 1),
            "grain_floor": (0, 1), "grain_center": (0, 1), "grain_width": (0.05, 2)}
 VECTORS = {"wb": (0.5, 2), "shadow_tint": (-0.3, 0.3), "highlight_tint": (-0.3, 0.3), "mono_mix": (-1, 2)}
-# The lens' edge blur (lens.json): its fields with their sane range
+# A lens' edge blur (lens.json): its fields with their sane range
 EDGE_NUMBERS = {"amount": (0, 0.2), "radius": (0, 1.5), "smoothness": (0, 1.5)}
 
 
@@ -205,8 +208,24 @@ def check_look(look):
     return {f: out[f] for f in filmlook.LOOK_FIELDS if f in out}
 
 
+def check_lenses(lenses):
+    """A cleaned copy of the lenses by id from the page (lens.json), or raises ValueError naming what is wrong."""
+    if not isinstance(lenses, dict) or not lenses:
+        raise ValueError("no lenses")
+    cleaned = {}
+    for lens_id, lens in lenses.items():
+        if not LENS_ID.match(lens_id) or lens_id == filmlook.NO_LENS:
+            raise ValueError(f"{lens_id}: a lens id is a-z, 0-9 and _, starting with a letter "
+                             f"(and never '{filmlook.NO_LENS}')")
+        try:
+            cleaned[lens_id] = check_lens(lens)
+        except ValueError as e:
+            raise ValueError(f"{lens_id}: {e}")
+    return cleaned
+
+
 def check_lens(lens):
-    """A cleaned copy of the lens settings from the page, or raises ValueError naming what is wrong."""
+    """A cleaned copy of one lens' settings from the page, or raises ValueError naming what is wrong."""
     if not isinstance(lens, dict):
         raise ValueError("lens: not an object")
     title = lens.get("title", "")
@@ -324,16 +343,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send(200, {"looks": filmlook.LOOKS})
 
     def api_get_lens(self, query):
-        self.send(200, {"lens": filmlook.load_lens(), "file": filmlook.LENS_FILE})
+        self.send(200, {"lenses": filmlook.load_lenses(), "file": filmlook.LENS_FILE})
 
     def api_put_lens(self, query):
-        lens = check_lens(json.loads(self.read_body(64 * 1024)).get("lens"))
+        lenses = check_lenses(json.loads(self.read_body(64 * 1024)).get("lenses"))
         tmp = filmlook.LENS_FILE + ".part"
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            f.write(filmlook.dump_lens(lens))
+            f.write(filmlook.dump_lenses(lenses))
         os.replace(tmp, filmlook.LENS_FILE)
-        filmlook.LENS = filmlook.load_lens()
-        self.send(200, {"lens": filmlook.LENS})
+        filmlook.LENSES = filmlook.load_lenses()
+        self.send(200, {"lenses": filmlook.LENSES})
 
     def api_get_samples(self, query):
         self.send(200, {"samples": self.server.samples.scan(),
@@ -369,8 +388,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not entry:
             return self.send(404, {"error": "no such sample"})
         look = check_look(req.get("look"))
-        lens = check_lens(req["lens"]) if "lens" in req else None
-        edge = develop.edge_for({"lens": entry.get("lens", "")}, lens)
+        lenses = check_lenses(req["lenses"]) if "lenses" in req else None
+        edge = develop.edge_for({"lens": entry.get("lens", "")}, lenses)
         started = time.perf_counter()
         rgb = filmlook.develop(plain_positive(entry, data), look, develop.seed_of(data), edge)
         ms = round((time.perf_counter() - started) * 1000)

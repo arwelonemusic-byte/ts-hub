@@ -7,13 +7,15 @@
  *   greens/sky mutes (OpenCV's HSV) → tone curve (scipy's PCHIP, 4096-entry LUT) → split toning → grain.
  * Blurs use OpenCV's Gaussian kernel and border (reflect 101). Only the grain's random pattern differs from the print
  * (same strength, size, colour and tone weighting); "Check preview accuracy" compares the rest with grain off.
- * The edge blur is the lens' (lens.json, the Lens panel), shared by every stock, and only applies to negatives whose shot
- * info names the lens: the camera left their edges sharp (older negatives have the game's blur baked in).
+ * The edge blur is a lens' (lens.json by lens id, the Lens panel), shared by every stock, and only applies to negatives
+ * whose shot info names a lens there: the camera left their edges sharp. "lens=none" (no lens on the camera), unknown
+ * lenses and older negatives without the key have their blur baked in and get none (develop.edge_for).
  */
 
 const TOKEN = window.BUILDER_TOKEN;
 const PROTECTED = new Set(["portra", "gold", "trix", "none"]);
 const LOOK_ID = /^[a-z][a-z0-9_]{0,31}$/;
+const NO_LENS = "none"; // the shot info's lens id for a shot with no lens on the camera (filmlook.NO_LENS)
 const DEFAULT_MONO_MIX = [0.34, 0.56, 0.1];
 // Fields a look in an older looks.json may lack, at the values the developer assumes for them
 const LOOK_DEFAULTS = {
@@ -942,17 +944,27 @@ const S = {
   fit: true,
   hold: null,      // "before" | "saved" while B / V is held
   exact: null,     // { ms } while the exact print is shown
-  lens: null,      // the lens (lens.json) as edited: every stock's edge blur
-  lensSaved: null, // ... as in lens.json
+  lenses: null,      // lens id → lens (lens.json) as edited: its edge blur, shared by every stock
+  lensesSaved: null, // ... as in lens.json
+  lensId: "",        // the lens the Lens panel shows: the sample's, else the one shown last
 };
 let engine = null;
 let curve = null;
 let showers = []; // refreshers of the parameter panel's controls
 
 const cur = () => S.work[S.cur];
-/** Whether the sample on screen gets the lens' edge blur: a negative whose shot info names the lens (develop.edge_for). */
-const sampleTakesLens = () => !!(S.sample && S.sample.lens);
-const lensDirty = () => !!S.lens && !same(S.lens, S.lensSaved);
+/** The lens.json id of the sample on screen's lens, or "" when it gets no edge blur (develop.edge_for): a positive,
+ *  "lens=none" (no lens on the camera, its lensless blur baked in), an unknown lens, or an older negative without the
+ *  key (the game's blur baked in). */
+const sampleLensId = () => {
+  const id = S.sample ? S.sample.lens : "";
+  return id && id !== NO_LENS && S.lenses && Object.hasOwn(S.lenses, id) ? id : "";
+};
+const sampleTakesLens = () => !!sampleLensId();
+/** The lens the Lens panel shows, as edited / as in lens.json. */
+const shownLens = () => (S.lenses ? S.lenses[S.lensId] : undefined);
+const shownLensSaved = () => (S.lensesSaved ? S.lensesSaved[S.lensId] : undefined);
+const lensDirty = () => !!S.lenses && !same(S.lenses, S.lensesSaved);
 
 function status(text, error = false) {
   const s = $("status");
@@ -976,9 +988,9 @@ function render() {
 function draw() {
   if (!engine || !engine.w || !S.cur) return;
   const savedLook = S.saved[S.cur];
-  const takesLens = sampleTakesLens() && !!S.lens;
-  if (S.hold === "saved" && savedLook) engine.render(savedLook, "look", takesLens ? S.lensSaved.edge_blur : null);
-  else engine.render(cur(), S.hold === "before" ? "before" : "look", takesLens ? S.lens.edge_blur : null);
+  const lensId = sampleLensId();
+  if (S.hold === "saved" && savedLook) engine.render(savedLook, "look", lensId ? S.lensesSaved[lensId].edge_blur : null);
+  else engine.render(cur(), S.hold === "before" ? "before" : "look", lensId ? S.lenses[lensId].edge_blur : null);
   const badge = $("badge");
   const text = S.hold === "before" ? "BEFORE · the plain positive"
     : S.hold === "saved" ? (savedLook ? "SAVED · as in looks.json and lens.json" : "not saved yet")
@@ -1108,11 +1120,11 @@ async function save() {
       const lres = await api("/api/lens", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lens: S.lens }),
+        body: JSON.stringify({ lenses: S.lenses }),
       });
       const ldata = await lres.json();
-      S.lensSaved = clone(ldata.lens);
-      S.lens = clone(ldata.lens);
+      S.lensesSaved = clone(ldata.lenses);
+      S.lenses = clone(ldata.lenses);
       lensNote = " and the lens to lens.json";
     }
     buildPanel();
@@ -1370,12 +1382,12 @@ function slider(key, idx, label, min, max, step) {
   });
 }
 
-/** A slider for one field of the lens' edge blur (no undo steps: "As saved" and double-click bring it back). */
+/** A slider for one field of the shown lens' edge blur (no undo steps: "As saved" and double-click bring it back). */
 function lensSlider(field, label, min, max, step) {
   return makeSlider(label, min, max, step, {
-    get: () => S.lens.edge_blur[field],
-    set: (v) => { S.lens.edge_blur[field] = v; },
-    saved: () => S.lensSaved.edge_blur[field],
+    get: () => shownLens()?.edge_blur[field],
+    set: (v) => { shownLens().edge_blur[field] = v; },
+    saved: () => shownLensSaved()?.edge_blur[field],
     commit: () => {},
   });
 }
@@ -1430,13 +1442,18 @@ function makeSlider(label, min, max, step, src) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Lens panel: lens.json, the same for every stock
+// Lens panel: a lens of lens.json (the sample's), the same for every stock
 
 function buildLensPanel(root) {
-  if (!S.lens) return;
+  if (!shownLens()) return;
   const box = el("div", "lens-box");
   const head = el("div", "lens-head");
-  head.append(el("span", "", "Lens"), el("span", "lens-name", `${S.lens.title || "lens.json"} · every stock`));
+  const name = el("span", "lens-name");
+  showers.push(() => {
+    name.textContent = `${shownLens().title || S.lensId} · every stock`;
+    name.title = `lens.json "${S.lensId}": negatives whose shot info says lens=${S.lensId}`;
+  });
+  head.append(el("span", "", "Lens"), name);
   box.append(head);
   const det = el("details");
   det.open = openGroups.get("Edge blur") !== false;
@@ -1454,15 +1471,17 @@ function buildLensPanel(root) {
     applies.textContent = !s ? ""
       : sampleTakesLens() ? `On this negative: its shot info names the lens (${s.lens}), so the camera left the edges sharp.`
         : s.kind === "positive" ? "Not on this sample: a plain positive, with no shot info."
-          : "Not on this negative: it was shot before the lens key (2026-12-05), with the game's own edge blur baked in.";
+          : s.lens === NO_LENS ? "Not on this negative: shot with no lens on the camera (lens=none), its lensless blur baked in."
+            : s.lens ? `Not on this negative: its lens (${s.lens}) has no profile in lens.json.`
+              : "Not on this negative: it was shot before the lens key (2026-12-05), with the game's own edge blur baked in.";
   });
   const chips = el("div", "chips");
   const asSaved = el("button", "", "As saved");
   asSaved.title = "Back to lens.json";
-  asSaved.onclick = () => { S.lens = clone(S.lensSaved); changed(false); };
+  asSaved.onclick = () => { S.lenses[S.lensId] = clone(shownLensSaved()); changed(false); };
   const none = el("button", "", "Off");
   none.title = "No edge blur (Amount 0)";
-  none.onclick = () => { S.lens.edge_blur.amount = 0; changed(false); };
+  none.onclick = () => { shownLens().edge_blur.amount = 0; changed(false); };
   chips.append(asSaved, none);
   body.append(applies, chips);
   body.append(el("div", "sub", "The lens' soft edges, the same for every stock: each point is smeared along the line "
@@ -1478,8 +1497,8 @@ function buildEdgeGraph(body) {
   const c = el("canvas", "weight-canvas");
   body.append(c);
   const drawGraph = () => {
-    if (!S.lens) return;
-    const blur = S.lens.edge_blur;
+    if (!shownLens()) return;
+    const blur = shownLens().edge_blur;
     const dpr = devicePixelRatio || 1;
     const r = c.getBoundingClientRect();
     if (!r.width) return;
@@ -1736,6 +1755,7 @@ async function loadSamples() {
 
 async function selectSample(s) {
   S.sample = s;
+  if (sampleTakesLens()) S.lensId = sampleLensId(); // the Lens panel shows this negative's lens
   for (const li of $("samples").children) li.classList.toggle("on", li.dataset.id === s.id);
   status(`Loading ${s.name}…`);
   try {
@@ -1753,7 +1773,7 @@ async function selectSample(s) {
     layoutFrame();
     draw();
     $("viewInfo").textContent = `${s.name} · ${sampleLabel(s)}${s.look ? `, shot on ${s.look}` : ""}`
-      + `${s.lens ? " · sharp edges (lens blur added)" : ""} · ${w}×${h}`;
+      + `${sampleTakesLens() ? " · sharp edges (lens blur added)" : s.lens === NO_LENS ? " · no lens" : ""} · ${w}×${h}`;
     refreshMeta();
     status("");
   } catch (e) {
@@ -1786,17 +1806,17 @@ async function exactPrint() {
   if (!S.sample || !engine.w) return;
   commit();
   const look = clone(cur());
-  const lens = clone(S.lens);
+  const lenses = clone(S.lenses);
   status("Rendering with the hub's developer…");
   try {
     const res = await api("/api/render", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: S.sample.id, look, lens }),
+      body: JSON.stringify({ id: S.sample.id, look, lenses }),
     });
     const ms = res.headers.get("X-Render-Ms");
     const blob = await res.blob();
-    if (!same(look, cur()) || !same(lens, S.lens)) return status("");
+    if (!same(look, cur()) || !same(lenses, S.lenses)) return status("");
     const img = $("exactImg");
     if (img.src) URL.revokeObjectURL(img.src);
     img.src = URL.createObjectURL(blob);
@@ -1814,12 +1834,13 @@ async function checkAccuracy() {
   look.grain = 0;
   status("Comparing the preview with the hub's developer, grain off…");
   try {
-    engine.render(look, "look", sampleTakesLens() ? S.lens.edge_blur : null);
+    const lensId = sampleLensId();
+    engine.render(look, "look", lensId ? S.lenses[lensId].edge_blur : null);
     const mine = engine.read();
     const res = await api("/api/render", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: S.sample.id, look, lens: S.lens, format: "png" }),
+      body: JSON.stringify({ id: S.sample.id, look, lenses: S.lenses, format: "png" }),
     });
     const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
     const c = new OffscreenCanvas(bmp.width, bmp.height);
@@ -1967,8 +1988,9 @@ async function init() {
   }
   try {
     const lensData = await (await api("/api/lens")).json();
-    S.lensSaved = clone(lensData.lens);
-    S.lens = clone(lensData.lens);
+    S.lensesSaved = clone(lensData.lenses);
+    S.lenses = clone(lensData.lenses);
+    S.lensId = Object.keys(S.lenses)[0] || "";
     const data = await (await api("/api/looks")).json();
     S.saved = withDefaults(clone(data.looks));
     S.work = withDefaults(clone(data.looks));

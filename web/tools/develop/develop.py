@@ -7,10 +7,11 @@ Usage: python -I develop.py <job dir>
 
 Each negative carries its shot info in a JPEG COM segment ("look=..;stock=..;exposure=..;roll=..;taken=..;
 neg=c41|bw;base=RRGGBB"). The negative is inverted with its own base (pos = 255 - neg * 255 / base; a bw negative
-is grey already) and then given its stock's look by filmlook.develop. A negative whose shot info names its lens
-("lens=helios44", the camera since 2026-12-05) has sharp edges: the lens' soft edges are added first, the same for
-every stock (lens.json). Older negatives carry them already and get none. Progress goes to stdout as
-"progress <done> <total>" lines; the hub reads them.
+is grey already) and then given its stock's look by filmlook.develop. A negative whose shot info names a lens of
+lens.json ("lens=helios44", the camera since 2026-12-05) has sharp edges: that lens' soft edges are added first, the
+same for every stock. Any other negative gets none: "lens=none" (shot with no lens on the camera; its lensless blur
+is baked in), an unknown lens, or no lens key (older shots, the game's own edge blur baked in). Progress goes to
+stdout as "progress <done> <total>" lines; the hub reads them.
 """
 import io
 import json
@@ -101,17 +102,20 @@ def seed_of(data):
     return zlib.crc32(data[:65536])
 
 
-def edge_for(info, lens=None):
-    """The edge blur a shot gets: the lens' (lens.json, or the lens given: the Film Builder) when its shot info names
-    a lens, i.e. the camera left the edges sharp; None for older shots, whose edges the game blurred itself."""
-    if not info.get("lens"):
+def edge_for(info, lenses=None):
+    """The edge blur a shot gets: its lens' from lens.json (or from the lenses given: the Film Builder) when its shot
+    info names a lens there, i.e. the camera left the edges sharp. None for "lens=none" (no lens on the camera: the
+    game baked the lensless blur in), an unknown lens, and older shots without the key (the game's own blur)."""
+    lens_id = info.get("lens", "")
+    if not lens_id or lens_id == filmlook.NO_LENS:
         return None
-    return (lens or filmlook.LENS).get("edge_blur")
+    lens = (filmlook.LENSES if lenses is None else lenses).get(lens_id)
+    return lens.get("edge_blur") if lens else None
 
 
-def develop(data, info, look=None, lens=None):
+def develop(data, info, look=None, lenses=None):
     """The negative's bytes → the print as uint8 RGB, in the shot's look (or the look given: the Film Builder)."""
-    return filmlook.develop(positive(decode(data), info), look or info["look"], seed_of(data), edge_for(info, lens))
+    return filmlook.develop(positive(decode(data), info), look or info["look"], seed_of(data), edge_for(info, lenses))
 
 
 def save(rgb, path, quality, subsampling):

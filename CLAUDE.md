@@ -379,16 +379,21 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   copies `filter` into the manifest, the print's film line reads «KOKET Пан 400 · красный светофильтр»
   (`filterLabel`, `koket.filter.<id>`), the contact sheet shows it under the stock chip.
   **Lens edge blur** (2026-12-05): the lens' soft edges are the HUB's, not the game's, and not a look's: `lens.json`
-  beside looks.json (`{"title", "edge_blur": {amount, radius, smoothness}}`, filmlook `load_lens/dump_lens/LENS`),
-  the same for every stock, edited in the Film Builder's Lens panel above the stock settings (Save writes both files;
-  no undo steps for it, "As saved" / double-click instead). filmlook step 0, in linear light before softness:
+  beside looks.json, keyed by the shot info's lens id (`{"helios44": {"title", "edge_blur": {amount, radius,
+  smoothness}}}`, filmlook `load_lenses/dump_lenses/LENSES`), each lens the same for every stock, edited in the Film
+  Builder's Lens panel above the stock settings: it shows the sample's lens (else the last one shown), and Save
+  writes both files; no undo steps for it, "As saved" / double-click instead. filmlook step 0, in linear light before softness:
   `edge_blur` smears each pixel along the line through the centre over amount × its distance from it, smoothstep-faded
   in from `radius` over `smoothness` (half-diagonals, so round and orientation-free), `edge_taps` samples (one per 1.5 px
   of the corners' smear, ≤ 32) via cv2.remap bilinear / reflect-101; the builder's `FRAG_EDGE` GLSL matches it (parity
-  0.04 levels). Applied ONLY when the shot info has `lens=` (`develop.edge_for`): the game wrote `lens=helios44` from
-  2026-12-05, when it dropped its own RadialBlur, which measured only sideways across the SCREEN (no up-down blur,
-  portraits barely blurred); older negatives have that baked in and get none. Default fitted to the old in-game
-  landscape profile on a brick-wall test: amount 0.016, radius 0.33, smoothness 0.59 (+~0.5 s per 2400 px print).
+  0.04 levels). Applied ONLY when the shot info's `lens=` names a lens in lens.json (`develop.edge_for`; the builder's
+  render endpoint and `sampleLensId` use the same lookup). `lens` values: `helios44` (the Helios-44M, sharp edges:
+  the game wrote it from 2026-12-05, when it dropped its own RadialBlur, which measured only sideways across the
+  SCREEN, no up-down blur, portraits barely blurred) | `none` (interchangeable lenses: a shot with NO lens on the
+  camera, its lensless blur baked into the negative; `filmlook.NO_LENS`, never a lens.json key). `none`, an unknown
+  id and older negatives without the key (the game's blur baked in) get none. A new lens = its profile in lens.json
+  (deployed) when the game writes its id. Helios default fitted to the old in-game landscape profile on a
+  brick-wall test: amount 0.016, radius 0.33, smoothness 0.59 (+~0.5 s per 2400 px print).
 - **Briefings are sections** (`Briefing.sections`, plus optional `sides` for За кого / Против кого), as authors write
   them in the catalogue. A section body is plain text: blank lines split paragraphs, "- " lines are list items, and
   list items under «Задачи» get the numbered badges.

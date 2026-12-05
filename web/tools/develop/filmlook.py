@@ -11,8 +11,11 @@ import cv2
 from PIL import Image
 
 LOOKS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "looks.json")
-# The camera's lens, the same for every stock (the Film Builder's Lens panel): its soft edges ("edge_blur").
+# The camera's lenses by the id the shot info names ("lens=helios44"), each the same for every stock (the Film
+# Builder's Lens panel): their soft edges ("edge_blur"). NO_LENS is the id of a shot taken with no lens on the camera:
+# the game baked its lensless blur into the negative, so it is never a lens here.
 LENS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lens.json")
+NO_LENS = "none"
 EDGE_BLUR_FIELDS = ["amount", "radius", "smoothness"]
 EDGE_BLUR_SPACING = 1.5  # px between the samples along the longest smear (bilinear, so no visible steps)
 EDGE_BLUR_MAX_TAPS = 32  # samples along a smear at most
@@ -44,21 +47,26 @@ def dump_looks(looks):
 LOOKS = load_looks()
 
 
-def load_lens(path=LENS_FILE):
-    """The lens settings (lens.json): {"title": ..., "edge_blur": {"amount", "radius", "smoothness"}}."""
+def load_lenses(path=LENS_FILE):
+    """The lenses by id (lens.json): {"helios44": {"title": ..., "edge_blur": {"amount", "radius", "smoothness"}}}."""
     with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
-def dump_lens(lens):
-    """lens.json text: the title, then edge_blur with one field per line in EDGE_BLUR_FIELDS order."""
-    blur = lens["edge_blur"]
-    body = ",\n".join(f"    {json.dumps(f)}: {json.dumps(blur[f])}" for f in EDGE_BLUR_FIELDS)
-    return "{\n" + f'  "title": {json.dumps(lens.get("title", ""), ensure_ascii=False)},\n' \
-        + f'  "edge_blur": {{\n{body}\n  }}\n' + "}\n"
+def dump_lenses(lenses):
+    """lens.json text: one lens per block, its title, then edge_blur with one field per line in EDGE_BLUR_FIELDS
+    order."""
+    blocks = []
+    for lens_id, lens in lenses.items():
+        blur = lens["edge_blur"]
+        body = ",\n".join(f"      {json.dumps(f)}: {json.dumps(blur[f])}" for f in EDGE_BLUR_FIELDS)
+        blocks.append(f"  {json.dumps(lens_id)}: {{\n"
+                      + f'    "title": {json.dumps(lens.get("title", ""), ensure_ascii=False)},\n'
+                      + f'    "edge_blur": {{\n{body}\n    }}\n  }}')
+    return "{\n" + ",\n".join(blocks) + "\n}\n"
 
 
-LENS = load_lens()
+LENSES = load_lenses()
 
 
 def srgb_to_lin(x):
