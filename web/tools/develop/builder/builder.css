@@ -179,6 +179,14 @@ textarea { width: 100%; min-height: 54px; resize: vertical; font-size: 12px; }
 .curve-point input { width: 56px; padding: 1px 4px; font-family: var(--mono); font-size: 11.5px; }
 .weight-canvas { width: 100%; height: 64px; display: block; border-radius: 5px; background: #0e0e0e; border: 1px solid var(--line); }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-left: 6px; border: 1px solid var(--line-strong); }
+/* The lens (lens.json) sits apart from the stock's settings: its own band, shared by every stock */
+.lens-box { background: var(--raised); border-bottom: 2px solid var(--line-strong); }
+.lens-box details { border-bottom: none; }
+.lens-head { display: flex; justify-content: space-between; gap: 8px; padding: 10px 14px 2px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent); }
+.lens-head .lens-name { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--fg-3); font-family: var(--mono); }
+.stock-head-row { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.lens-applies { color: var(--fg-2); }
+.lens-applies.off { color: var(--fg-3); font-style: italic; }
 
 .drop {
   position: fixed;

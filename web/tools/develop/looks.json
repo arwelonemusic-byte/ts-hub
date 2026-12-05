@@ -42,7 +42,7 @@
     "highlight_tint": [0.035, 0.02, -0.03],
     "halation": 0.28,
     "soft": 0.65,
-    "diffusion": 0,
+    "diffusion": 0.1,
     "diffusion_radius": 20,
     "diffusion_threshold": 0.3,
     "vignette": 0,

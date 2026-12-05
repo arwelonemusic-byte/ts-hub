@@ -11,6 +11,11 @@ import cv2
 from PIL import Image
 
 LOOKS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "looks.json")
+# The camera's lens, the same for every stock (the Film Builder's Lens panel): its soft edges ("edge_blur").
+LENS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lens.json")
+EDGE_BLUR_FIELDS = ["amount", "radius", "smoothness"]
+EDGE_BLUR_SPACING = 1.5  # px between the samples along the longest smear (bilinear, so no visible steps)
+EDGE_BLUR_MAX_TAPS = 32  # samples along a smear at most
 
 # A look's fields in the order looks.json keeps them (title and notes are for the Film Builder only).
 LOOK_FIELDS = ["title", "notes", "mono", "curve", "wb", "sat", "mono_mix", "green_sat", "green_shift", "sky_sat",
@@ -37,6 +42,23 @@ def dump_looks(looks):
 
 
 LOOKS = load_looks()
+
+
+def load_lens(path=LENS_FILE):
+    """The lens settings (lens.json): {"title": ..., "edge_blur": {"amount", "radius", "smoothness"}}."""
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def dump_lens(lens):
+    """lens.json text: the title, then edge_blur with one field per line in EDGE_BLUR_FIELDS order."""
+    blur = lens["edge_blur"]
+    body = ",\n".join(f"    {json.dumps(f)}: {json.dumps(blur[f])}" for f in EDGE_BLUR_FIELDS)
+    return "{\n" + f'  "title": {json.dumps(lens.get("title", ""), ensure_ascii=False)},\n' \
+        + f'  "edge_blur": {{\n{body}\n  }}\n' + "}\n"
+
+
+LENS = load_lens()
 
 
 def srgb_to_lin(x):
@@ -108,6 +130,43 @@ def vignette_mask(shape, look):
     return (1 - look["vignette"] * (t * t * (3 - 2 * t))).astype(np.float32)
 
 
+def edge_taps(blur, shape):
+    """How many samples edge_blur takes along a smear: one per EDGE_BLUR_SPACING px of the longest one (the corners')."""
+    half_diag = np.hypot(shape[0], shape[1]) / 2
+    return int(min(EDGE_BLUR_MAX_TAPS, max(1, np.ceil(blur["amount"] * half_diag / EDGE_BLUR_SPACING))))
+
+
+def edge_blur(lin, blur):
+    """The lens' soft edges (lens.json "edge_blur"): each pixel smeared along the line through the frame's centre, over
+    `amount` × its distance from the centre (centred on the pixel), faded in from `radius` over `smoothness` with a
+    smoothstep. Distances are in half-diagonals (1 = the corners), so the blur is round like a lens' and turns with the
+    frame: a portrait print gets a landscape one's blur, rotated. Sampled evenly along the smear (edge_taps), bilinear,
+    OpenCV's reflect-101 border; the Film Builder's EDGE GLSL does the same."""
+    amount = float(blur.get("amount", 0))
+    if amount <= 0:
+        return lin
+    hgt, wid = lin.shape[:2]
+    y = np.arange(hgt, dtype=np.float32) + np.float32(0.5) - np.float32(hgt / 2)
+    x = np.arange(wid, dtype=np.float32) + np.float32(0.5) - np.float32(wid / 2)
+    half_diag = np.float32(np.hypot(hgt, wid) / 2)
+    r = np.sqrt(x[None, :] * x[None, :] + y[:, None] * y[:, None]) / half_diag
+    t = np.clip((r - np.float32(blur.get("radius", 0.5))) / np.float32(max(blur.get("smoothness", 0.5), 1e-4)), 0, 1)
+    length = np.float32(amount) * (t * t * (3 - 2 * t))   # the smear, as a share of the distance from the centre
+    # A sample at s (-0.5 .. 0.5 along the smear) reads the pixel's own position scaled about the centre by 1 + s·length:
+    # map = at + step·s, with at = the pixel itself and step = its offset from the centre times the smear
+    at_x = np.ascontiguousarray(np.broadcast_to(x[None, :] + np.float32(wid / 2 - 0.5), (hgt, wid)))
+    at_y = np.ascontiguousarray(np.broadcast_to(y[:, None] + np.float32(hgt / 2 - 0.5), (hgt, wid)))
+    step_x = (x[None, :] * length).astype(np.float32)
+    step_y = (y[:, None] * length).astype(np.float32)
+    taps = edge_taps(blur, (hgt, wid))
+    acc = np.zeros_like(lin)
+    for i in range(taps):
+        s = (i + 0.5) / taps - 0.5
+        acc += cv2.remap(lin, cv2.scaleAdd(step_x, s, at_x), cv2.scaleAdd(step_y, s, at_y), cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_REFLECT_101)
+    return acc / np.float32(taps)
+
+
 def process(path_in, path_out, look_name, seed=None):
     img = np.asarray(Image.open(path_in).convert("RGB"), dtype=np.float32) / 255.0
     if seed is None:
@@ -117,14 +176,19 @@ def process(path_in, path_out, look_name, seed=None):
     out.save(path_out, quality=92, subsampling=0)
 
 
-def develop(img, look, seed):
-    """An RGB float32 image (0..1, sRGB) in a look (its id in LOOKS, or the look itself), as uint8 RGB."""
+def develop(img, look, seed, edge=None):
+    """An RGB float32 image (0..1, sRGB) in a look (its id in LOOKS, or the look itself), as uint8 RGB. edge: the lens'
+    edge blur to add first (lens.json "edge_blur"), or None for a photo whose edges the camera already blurred."""
     if isinstance(look, str):
         look = LOOKS[look]
     hgt, wid = img.shape[:2]
     scale = max(hgt, wid) / 1500.0  # parameters are tuned for ~1500 px long side
 
     lin = srgb_to_lin(img)
+
+    # 0. the lens' soft edges, the same for every stock (lens.json): the optics, before anything the film does
+    if edge:
+        lin = edge_blur(lin, edge)
 
     # 1. lens/film softness (game renders are razor sharp and aliased)
     if look["soft"] > 0:

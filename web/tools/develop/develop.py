@@ -7,7 +7,9 @@ Usage: python -I develop.py <job dir>
 
 Each negative carries its shot info in a JPEG COM segment ("look=..;stock=..;exposure=..;roll=..;taken=..;
 neg=c41|bw;base=RRGGBB"). The negative is inverted with its own base (pos = 255 - neg * 255 / base; a bw negative
-is grey already) and then given its stock's look by filmlook.develop. Progress goes to stdout as
+is grey already) and then given its stock's look by filmlook.develop. A negative whose shot info names its lens
+("lens=helios44", the camera since 2026-12-05) has sharp edges: the lens' soft edges are added first, the same for
+every stock (lens.json). Older negatives carry them already and get none. Progress goes to stdout as
 "progress <done> <total>" lines; the hub reads them.
 """
 import io
@@ -99,9 +101,17 @@ def seed_of(data):
     return zlib.crc32(data[:65536])
 
 
-def develop(data, info, look=None):
+def edge_for(info, lens=None):
+    """The edge blur a shot gets: the lens' (lens.json, or the lens given: the Film Builder) when its shot info names
+    a lens, i.e. the camera left the edges sharp; None for older shots, whose edges the game blurred itself."""
+    if not info.get("lens"):
+        return None
+    return (lens or filmlook.LENS).get("edge_blur")
+
+
+def develop(data, info, look=None, lens=None):
     """The negative's bytes → the print as uint8 RGB, in the shot's look (or the look given: the Film Builder)."""
-    return filmlook.develop(positive(decode(data), info), look or info["look"], seed_of(data))
+    return filmlook.develop(positive(decode(data), info), look or info["look"], seed_of(data), edge_for(info, lens))
 
 
 def save(rgb, path, quality, subsampling):

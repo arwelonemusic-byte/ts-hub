@@ -2,11 +2,13 @@
 /*
  * Film Builder, the page. builder.py keeps looks.json and renders exact prints with the hub's own developer; this page
  * previews a look live on the GPU with the same steps as filmlook.develop(), in the same order and with the same maths:
- *   negative → positive (its own base) → linear → softness blur → diffusion → vignette → halation → white balance → sRGB
- *   → B&W mix or the
+ *   negative → positive (its own base) → linear → the lens' edge blur → softness blur → diffusion → vignette → halation
+ *   → white balance → sRGB → B&W mix or the
  *   greens/sky mutes (OpenCV's HSV) → tone curve (scipy's PCHIP, 4096-entry LUT) → split toning → grain.
  * Blurs use OpenCV's Gaussian kernel and border (reflect 101). Only the grain's random pattern differs from the print
  * (same strength, size, colour and tone weighting); "Check preview accuracy" compares the rest with grain off.
+ * The edge blur is the lens' (lens.json, the Lens panel), shared by every stock, and only applies to negatives whose shot
+ * info names the lens: the camera left their edges sharp (older negatives have the game's blur baked in).
  */
 
 const TOKEN = window.BUILDER_TOKEN;
@@ -230,6 +232,58 @@ void main() {
   o = acc;
 }`;
 
+// filmlook.edge_blur: each pixel smeared along the line through the centre, over u_edge.x × its distance from it,
+// faded in with a smoothstep; samples read bilinearly like cv2.remap (index coordinates, reflect-101 border).
+const EDGE_SPACING = 1.5; // filmlook.EDGE_BLUR_SPACING
+const EDGE_MAX_TAPS = 32; // filmlook.EDGE_BLUR_MAX_TAPS
+const FRAG_EDGE = HEAD + `
+uniform sampler2D u_lin;
+uniform vec3 u_edge;     // amount, radius, smoothness (half-diagonals from the centre)
+uniform vec3 u_edgeGeo;  // centre x, centre y, half-diagonal (px)
+uniform int u_taps;
+vec3 at(ivec2 q, ivec2 size) {
+  if (q.x < 0) q.x = -q.x;
+  if (q.x >= size.x) q.x = 2 * size.x - 2 - q.x;
+  if (q.y < 0) q.y = -q.y;
+  if (q.y >= size.y) q.y = 2 * size.y - 2 - q.y;
+  return texelFetch(u_lin, q, 0).rgb;
+}
+vec3 bilinear(vec2 u, ivec2 size) {
+  vec2 f0 = floor(u);
+  vec2 f = u - f0;
+  ivec2 i = ivec2(f0);
+  vec3 a = mix(at(i, size), at(i + ivec2(1, 0), size), f.x);
+  vec3 b = mix(at(i + ivec2(0, 1), size), at(i + ivec2(1, 1), size), f.x);
+  return mix(a, b, f.y);
+}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 size = textureSize(u_lin, 0);
+  float x = float(p.x) + 0.5 - u_edgeGeo.x;
+  float y = float(p.y) + 0.5 - u_edgeGeo.y;
+  float r = sqrt(x * x + y * y) / u_edgeGeo.z;
+  float t = clamp((r - u_edge.y) / max(u_edge.z, 1e-4), 0.0, 1.0);
+  float len = u_edge.x * (t * t * (3.0 - 2.0 * t));
+  if (len <= 0.0) { o = vec4(texelFetch(u_lin, p, 0).rgb, 1.0); return; }
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < u_taps; i++) {
+    float k = 1.0 + len * ((float(i) + 0.5) / float(u_taps) - 0.5);
+    acc += bilinear(vec2(u_edgeGeo.x - 0.5 + x * k, u_edgeGeo.y - 0.5 + y * k), size);
+  }
+  o = vec4(acc / float(u_taps), 1.0);
+}`;
+
+/** filmlook.edge_taps: samples along the longest smear (the corners'), one per EDGE_SPACING px. */
+function edgeTaps(amount, w, h) {
+  return Math.min(EDGE_MAX_TAPS, Math.max(1, Math.ceil((amount * Math.hypot(h, w)) / 2 / EDGE_SPACING)));
+}
+
+/** The smear at r half-diagonals from the centre, as a share of that distance (filmlook.edge_blur). */
+function edgeShare(blur, r) {
+  const t = Math.min(1, Math.max(0, (r - blur.radius) / Math.max(blur.smoothness, 1e-4)));
+  return blur.amount * t * t * (3 - 2 * t);
+}
+
 // filmlook step 1a, diffusion: the light above the threshold, which the filter scatters (keeping its colour)
 const DIFFUSION = `
 uniform float u_dthr;
@@ -396,6 +450,7 @@ class Engine {
     this.progs = {
       invert: this.program(FRAG_INVERT),
       blur: this.program(FRAG_BLUR),
+      edge: this.program(FRAG_EDGE),
       hi: this.program(FRAG_HI),
       dsrc: this.program(FRAG_DSRC),
       dmix: this.program(FRAG_DMIX),
@@ -520,6 +575,7 @@ class Engine {
       const F1 = [gl.R32F, gl.RED, gl.FLOAT];
       this.neg = this.sizedTexture(gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE);
       this.lin = this.sizedTexture(...F4);
+      this.edge = this.sizedTexture(...F4);
       this.soft = this.sizedTexture(...F4);
       this.dsrc = this.sizedTexture(...F4);
       this.dhalo = this.sizedTexture(...F4);
@@ -544,19 +600,37 @@ class Engine {
     this.cache = {};
   }
 
-  render(look, mode) {
+  /** edge: the lens' edge blur to add first (lens.json edge_blur), or null when the negative has it baked in. */
+  render(look, mode, edge = null) {
     if (!this.w) return;
     const scale = Math.max(this.w, this.h) / 1500;
     if (mode === "before") {
       this.pass(this.progs.main, null, { u_lin: ["tex", this.lin], u_mode: ["i", 1] });
       return;
     }
-    // 1. softness
+    // 0. the lens' edge blur, the same for every stock
     let lin = this.lin;
+    const edgeKey = edge && edge.amount > 0 ? JSON.stringify([edge.amount, edge.radius, edge.smoothness]) : "";
+    if (this.cache.edge !== edgeKey) {
+      if (edgeKey) {
+        this.pass(this.progs.edge, this.edge, {
+          u_lin: ["tex", this.lin],
+          u_edge: ["v3", [edge.amount, edge.radius, edge.smoothness]],
+          u_edgeGeo: ["v3", [this.w / 2, this.h / 2, Math.hypot(this.h, this.w) / 2]],
+          u_taps: ["i", edgeTaps(edge.amount, this.w, this.h)],
+        });
+      }
+      this.cache.edge = edgeKey;
+      this.cache.soft = undefined;
+      this.cache.diff = undefined;
+      this.cache.glow = undefined;
+    }
+    if (edgeKey) lin = this.edge;
+    // 1. softness
     const soft = look.soft > 0 ? look.soft * scale : 0;
     if (soft > 0) {
       if (this.cache.soft !== soft) {
-        this.blur(this.lin, this.soft, this.tmp4, soft);
+        this.blur(lin, this.soft, this.tmp4, soft);
         this.cache.soft = soft;
         this.cache.glow = undefined;
       }
@@ -868,12 +942,17 @@ const S = {
   fit: true,
   hold: null,      // "before" | "saved" while B / V is held
   exact: null,     // { ms } while the exact print is shown
+  lens: null,      // the lens (lens.json) as edited: every stock's edge blur
+  lensSaved: null, // ... as in lens.json
 };
 let engine = null;
 let curve = null;
 let showers = []; // refreshers of the parameter panel's controls
 
 const cur = () => S.work[S.cur];
+/** Whether the sample on screen gets the lens' edge blur: a negative whose shot info names the lens (develop.edge_for). */
+const sampleTakesLens = () => !!(S.sample && S.sample.lens);
+const lensDirty = () => !!S.lens && !same(S.lens, S.lensSaved);
 
 function status(text, error = false) {
   const s = $("status");
@@ -897,11 +976,12 @@ function render() {
 function draw() {
   if (!engine || !engine.w || !S.cur) return;
   const savedLook = S.saved[S.cur];
-  if (S.hold === "saved" && savedLook) engine.render(savedLook, "look");
-  else engine.render(cur(), S.hold === "before" ? "before" : "look");
+  const takesLens = sampleTakesLens() && !!S.lens;
+  if (S.hold === "saved" && savedLook) engine.render(savedLook, "look", takesLens ? S.lensSaved.edge_blur : null);
+  else engine.render(cur(), S.hold === "before" ? "before" : "look", takesLens ? S.lens.edge_blur : null);
   const badge = $("badge");
   const text = S.hold === "before" ? "BEFORE · the plain positive"
-    : S.hold === "saved" ? (savedLook ? "SAVED · as in looks.json" : "not saved yet")
+    : S.hold === "saved" ? (savedLook ? "SAVED · as in looks.json and lens.json" : "not saved yet")
       : S.exact ? `EXACT PRINT · the hub's developer, ${S.exact.ms} ms` : "";
   badge.textContent = text;
   badge.hidden = !text;
@@ -1023,10 +1103,22 @@ async function save() {
       S.work[id] = clone(data.looks[id]);
       S.committed[id] = JSON.stringify(S.work[id]);
     }
+    let lensNote = "";
+    if (lensDirty()) {
+      const lres = await api("/api/lens", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lens: S.lens }),
+      });
+      const ldata = await lres.json();
+      S.lensSaved = clone(ldata.lens);
+      S.lens = clone(ldata.lens);
+      lensNote = " and the lens to lens.json";
+    }
     buildPanel();
     renderStocks();
     refreshMeta();
-    status(`Saved ${S.order.length} stocks to looks.json. The hub uses them after a commit and a deploy.`);
+    status(`Saved ${S.order.length} stocks to looks.json${lensNote}. The hub uses them after a commit and a deploy.`);
   } catch (e) {
     status(`Not saved: ${e.message}`, true);
   }
@@ -1041,8 +1133,10 @@ function refreshMeta() {
   $("lookId").textContent = id;
   const dirty = unsavedIds();
   const u = $("unsaved");
-  u.hidden = dirty.size === 0;
-  u.textContent = dirty.size === 1 ? "1 stock unsaved" : `${dirty.size} stocks unsaved`;
+  const lens = lensDirty();
+  u.hidden = dirty.size === 0 && !lens;
+  const stocks = dirty.size === 1 ? "1 stock" : dirty.size ? `${dirty.size} stocks` : "";
+  u.textContent = `${[stocks, lens ? "the lens" : ""].filter(Boolean).join(" + ")} unsaved`;
   $("undo").disabled = !(S.undo[id] && S.undo[id].length) && S.committed[id] === JSON.stringify(look);
   $("redo").disabled = !(S.redo[id] && S.redo[id].length);
   $("revert").disabled = !S.saved[id] || same(S.saved[id], look);
@@ -1229,6 +1323,10 @@ function buildPanel() {
   curve = null;
   const look = cur();
   if (!look) return;
+  buildLensPanel(root);
+  const stockHead = el("div", "lens-head stock-head-row");
+  stockHead.append(el("span", "", "Stock"), el("span", "lens-name", S.cur));
+  root.append(stockHead);
   for (const g of GROUPS) {
     if (g.when && !g.when(look)) continue;
     const det = el("details");
@@ -1254,7 +1352,36 @@ function savedValue(key, idx) {
   return idx === null ? s[key] : s[key][idx];
 }
 
+/** A slider for one field of the stock on screen (key, or key[idx] of a vector field). */
 function slider(key, idx, label, min, max, step) {
+  return makeSlider(label, min, max, step, {
+    get: () => {
+      const l = cur();
+      if (l[key] === undefined) return undefined;
+      return idx === null ? l[key] : l[key][idx];
+    },
+    set: (v) => {
+      const l = cur();
+      if (idx === null) l[key] = v;
+      else l[key][idx] = v;
+    },
+    saved: () => savedValue(key, idx),
+    commit,
+  });
+}
+
+/** A slider for one field of the lens' edge blur (no undo steps: "As saved" and double-click bring it back). */
+function lensSlider(field, label, min, max, step) {
+  return makeSlider(label, min, max, step, {
+    get: () => S.lens.edge_blur[field],
+    set: (v) => { S.lens.edge_blur[field] = v; },
+    saved: () => S.lensSaved.edge_blur[field],
+    commit: () => {},
+  });
+}
+
+/** A labelled range + number row. src: get / set the value, saved (its saved value), commit (an undo step). */
+function makeSlider(label, min, max, step, src) {
   const row = el("div", "row");
   const lab = el("label", "", label);
   lab.title = "Double-click: back to the saved value";
@@ -1267,47 +1394,136 @@ function slider(key, idx, label, min, max, step) {
   num.type = "number";
   num.step = step;
   const digits = decimals(step);
-  const get = () => {
-    const l = cur();
-    if (l[key] === undefined) return undefined;
-    return idx === null ? l[key] : l[key][idx];
-  };
-  const set = (v) => {
-    const l = cur();
-    if (idx === null) l[key] = v;
-    else l[key][idx] = v;
-  };
   const show = () => {
-    const v = get();
+    const v = src.get();
     if (v === undefined) return;
     if (document.activeElement !== num) num.value = round(v, Math.max(digits, 4));
     range.value = v;
-    lab.classList.toggle("changed", savedValue(key, idx) !== undefined && savedValue(key, idx) !== v);
+    lab.classList.toggle("changed", src.saved() !== undefined && src.saved() !== v);
   };
   range.addEventListener("input", () => {
     const v = round(parseFloat(range.value), digits);
-    set(v);
+    src.set(v);
     num.value = v;
     changed(false);
   });
-  range.addEventListener("change", () => commit());
+  range.addEventListener("change", () => src.commit());
   num.addEventListener("change", () => {
     const v = parseFloat(num.value);
     if (Number.isFinite(v)) {
-      set(v);
-      changed(true);
+      src.set(v);
+      changed(false);
+      src.commit();
     }
     show();
   });
   lab.addEventListener("dblclick", () => {
-    const v = savedValue(key, idx);
+    const v = src.saved();
     if (v === undefined) return;
-    set(v);
-    changed(true);
+    src.set(v);
+    changed(false);
+    src.commit();
   });
   showers.push(show);
   row.append(lab, range, num);
   return row;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Lens panel: lens.json, the same for every stock
+
+function buildLensPanel(root) {
+  if (!S.lens) return;
+  const box = el("div", "lens-box");
+  const head = el("div", "lens-head");
+  head.append(el("span", "", "Lens"), el("span", "lens-name", `${S.lens.title || "lens.json"} · every stock`));
+  box.append(head);
+  const det = el("details");
+  det.open = openGroups.get("Edge blur") !== false;
+  det.addEventListener("toggle", () => openGroups.set("Edge blur", det.open));
+  det.append(el("summary", "", "Edge blur"));
+  const body = el("div", "group");
+  buildEdgeGraph(body);
+  body.append(lensSlider("amount", "Amount", 0, 0.1, 0.001));
+  body.append(lensSlider("radius", "Radius", 0, 1.5, 0.01));
+  body.append(lensSlider("smoothness", "Smoothness", 0, 1.5, 0.01));
+  const applies = el("div", "sub lens-applies");
+  showers.push(() => {
+    const s = S.sample;
+    applies.classList.toggle("off", !sampleTakesLens());
+    applies.textContent = !s ? ""
+      : sampleTakesLens() ? `On this negative: its shot info names the lens (${s.lens}), so the camera left the edges sharp.`
+        : s.kind === "positive" ? "Not on this sample: a plain positive, with no shot info."
+          : "Not on this negative: it was shot before the lens key (2026-12-05), with the game's own edge blur baked in.";
+  });
+  const chips = el("div", "chips");
+  const asSaved = el("button", "", "As saved");
+  asSaved.title = "Back to lens.json";
+  asSaved.onclick = () => { S.lens = clone(S.lensSaved); changed(false); };
+  const none = el("button", "", "Off");
+  none.title = "No edge blur (Amount 0)";
+  none.onclick = () => { S.lens.edge_blur.amount = 0; changed(false); };
+  chips.append(asSaved, none);
+  body.append(applies, chips);
+  body.append(el("div", "sub", "The lens' soft edges, the same for every stock: each point is smeared along the line "
+    + "through the centre (a radial blur). Amount: the smear's length as a share of the distance from the centre, at full "
+    + "strength. Radius: where it starts, and Smoothness: how far it takes to reach full strength, both in half-diagonals "
+    + "(1 = the corners), so portrait and landscape prints get the same blur, turned."));
+  det.append(body);
+  box.append(det);
+  root.append(box);
+}
+
+function buildEdgeGraph(body) {
+  const c = el("canvas", "weight-canvas");
+  body.append(c);
+  const drawGraph = () => {
+    if (!S.lens) return;
+    const blur = S.lens.edge_blur;
+    const dpr = devicePixelRatio || 1;
+    const r = c.getBoundingClientRect();
+    if (!r.width) return;
+    c.width = Math.round(r.width * dpr);
+    c.height = Math.round(r.height * dpr);
+    const ctx = c.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const pad = 6;
+    const w = r.width - 2 * pad;
+    const h = r.height - 2 * pad - 10;
+    const X = (v) => pad + v * w;
+    // The frame's edges for the sample on screen (3:2 when there is none): the short side's and the long side's
+    const fw = engine && engine.w ? engine.w : 3;
+    const fh = engine && engine.h ? engine.h : 2;
+    const half = Math.hypot(fw, fh) / 2;
+    ctx.strokeStyle = "#3a3a3a";
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1;
+    for (const edge of [Math.min(fw, fh) / 2 / half, Math.max(fw, fh) / 2 / half]) {
+      ctx.beginPath(); ctx.moveTo(X(edge), pad); ctx.lineTo(X(edge), pad + h); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    // The smear in px (of this sample, or a 1500 px wide print) against distance; full height = the corners' at 0.1
+    const px = (v) => edgeShare(blur, v) * v * half * (engine && engine.w ? 1 : 1500 / 3);
+    const top = 0.1 * half * (engine && engine.w ? 1 : 1500 / 3);
+    ctx.strokeStyle = blur.amount > 0 ? "#f4db50" : "#555";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i <= 100; i++) {
+      const y = pad + (1 - Math.min(1, px(i / 100) / top)) * h;
+      if (i === 0) ctx.moveTo(X(i / 100), y); else ctx.lineTo(X(i / 100), y);
+    }
+    ctx.stroke();
+    ctx.fillStyle = "#8a8a8a";
+    ctx.font = "10px system-ui";
+    const size = engine && engine.w ? `this ${fw}×${fh} print` : "a 1500 px print";
+    ctx.fillText(`corners smeared over ${Math.round(px(1))} px on ${size}`, pad + 4, pad + h + 10);
+    ctx.fillText("centre", pad + 2, pad + 10);
+    ctx.textAlign = "right";
+    ctx.fillText("corner", pad + w - 2, pad + 10);
+    ctx.textAlign = "left";
+  };
+  showers.push(drawGraph);
+  new ResizeObserver(drawGraph).observe(c);
 }
 
 function buildIdentity(body, look) {
@@ -1536,7 +1752,9 @@ async function selectSample(s) {
     $("empty").hidden = true;
     layoutFrame();
     draw();
-    $("viewInfo").textContent = `${s.name} · ${sampleLabel(s)}${s.look ? `, shot on ${s.look}` : ""} · ${w}×${h}`;
+    $("viewInfo").textContent = `${s.name} · ${sampleLabel(s)}${s.look ? `, shot on ${s.look}` : ""}`
+      + `${s.lens ? " · sharp edges (lens blur added)" : ""} · ${w}×${h}`;
+    refreshMeta();
     status("");
   } catch (e) {
     status(`Couldn't load ${s.name}: ${e.message}`, true);
@@ -1568,16 +1786,17 @@ async function exactPrint() {
   if (!S.sample || !engine.w) return;
   commit();
   const look = clone(cur());
+  const lens = clone(S.lens);
   status("Rendering with the hub's developer…");
   try {
     const res = await api("/api/render", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: S.sample.id, look }),
+      body: JSON.stringify({ id: S.sample.id, look, lens }),
     });
     const ms = res.headers.get("X-Render-Ms");
     const blob = await res.blob();
-    if (!same(look, cur())) return status("");
+    if (!same(look, cur()) || !same(lens, S.lens)) return status("");
     const img = $("exactImg");
     if (img.src) URL.revokeObjectURL(img.src);
     img.src = URL.createObjectURL(blob);
@@ -1595,12 +1814,12 @@ async function checkAccuracy() {
   look.grain = 0;
   status("Comparing the preview with the hub's developer, grain off…");
   try {
-    engine.render(look, "look");
+    engine.render(look, "look", sampleTakesLens() ? S.lens.edge_blur : null);
     const mine = engine.read();
     const res = await api("/api/render", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: S.sample.id, look, format: "png" }),
+      body: JSON.stringify({ id: S.sample.id, look, lens: S.lens, format: "png" }),
     });
     const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
     const c = new OffscreenCanvas(bmp.width, bmp.height);
@@ -1713,6 +1932,8 @@ function wire() {
     if (key === "v") release("saved");
   });
   addEventListener("blur", () => { release("before"); release("saved"); });
+  // Back from the game or Workbench: list the photos taken meanwhile (no page reload, so no edits are lost)
+  addEventListener("focus", () => { loadSamples().catch((e) => status(`Couldn't list the negatives: ${e.message}`, true)); });
 
   let dragDepth = 0;
   addEventListener("dragenter", (e) => {
@@ -1733,7 +1954,7 @@ function wire() {
   });
   addEventListener("beforeunload", (e) => {
     commit();
-    if (unsavedIds().size) e.preventDefault();
+    if (unsavedIds().size || lensDirty()) e.preventDefault();
   });
 }
 
@@ -1745,6 +1966,9 @@ async function init() {
     status(`The live preview can't run here: ${e.message}`, true);
   }
   try {
+    const lensData = await (await api("/api/lens")).json();
+    S.lensSaved = clone(lensData.lens);
+    S.lens = clone(lensData.lens);
     const data = await (await api("/api/looks")).json();
     S.saved = withDefaults(clone(data.looks));
     S.work = withDefaults(clone(data.looks));

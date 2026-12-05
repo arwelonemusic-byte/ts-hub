@@ -8,7 +8,8 @@ and Workbench's TS_Photos folders (plus any --samples folder, or JPEGs dropped o
 info is used as a plain positive. The page previews a look live on the GPU; "Exact print" renders it here with the
 hub's own developer (develop.py + filmlook.py), so what you see there is what the hub prints. Saving writes
 looks.json; the hub uses a look once looks.json is committed and deployed AND a film roll in the game names it
-(TS_FilmStockComponent.m_sLook).
+(TS_FilmStockComponent.m_sLook). The Lens panel edits lens.json, the lens' edge blur shared by every stock: it applies
+to negatives whose shot info names the lens (the camera since 2026-12-05; older ones have the game's blur baked in).
 """
 import argparse
 import hashlib
@@ -53,6 +54,8 @@ NUMBERS = {"sat": (0, 3), "green_sat": (0, 3), "green_shift": (-90, 90), "sky_sa
            "vignette_smoothness": (0, 3), "grain": (0, 0.3), "grain_size": (0.1, 5), "chroma_grain": (0, 1),
            "grain_floor": (0, 1), "grain_center": (0, 1), "grain_width": (0.05, 2)}
 VECTORS = {"wb": (0.5, 2), "shadow_tint": (-0.3, 0.3), "highlight_tint": (-0.3, 0.3), "mono_mix": (-1, 2)}
+# The lens' edge blur (lens.json): its fields with their sane range
+EDGE_NUMBERS = {"amount": (0, 0.2), "radius": (0, 1.5), "smoothness": (0, 1.5)}
 
 
 class Samples:
@@ -74,7 +77,7 @@ class Samples:
             return {"kind": "positive", "look": "", "stock": "", "base": ""}
         return {"kind": info["neg"], "look": info["look"], "stock": info.get("stock", ""),
                 "base": "".join(f"{c:02X}" for c in info["baseRgb"]), "baseRgb": info["baseRgb"],
-                "exposure": info.get("exposure", ""), "taken": info.get("taken", "")}
+                "exposure": info.get("exposure", ""), "taken": info.get("taken", ""), "lens": info.get("lens", "")}
 
     def scan(self):
         found = []
@@ -202,6 +205,25 @@ def check_look(look):
     return {f: out[f] for f in filmlook.LOOK_FIELDS if f in out}
 
 
+def check_lens(lens):
+    """A cleaned copy of the lens settings from the page, or raises ValueError naming what is wrong."""
+    if not isinstance(lens, dict):
+        raise ValueError("lens: not an object")
+    title = lens.get("title", "")
+    if not isinstance(title, str) or len(title) > 200:
+        raise ValueError("lens title: text expected")
+    blur = lens.get("edge_blur")
+    if not isinstance(blur, dict):
+        raise ValueError("edge_blur: an object expected")
+    out = {}
+    for field, (lo, hi) in EDGE_NUMBERS.items():
+        v = blur.get(field)
+        if not (isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi):
+            raise ValueError(f"edge_blur {field}: a number in {lo}..{hi} expected")
+        out[field] = v
+    return {"title": title, "edge_blur": out}
+
+
 def check_looks(looks):
     if not isinstance(looks, dict) or not looks:
         raise ValueError("no looks")
@@ -301,6 +323,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         filmlook.LOOKS = filmlook.load_looks()
         self.send(200, {"looks": filmlook.LOOKS})
 
+    def api_get_lens(self, query):
+        self.send(200, {"lens": filmlook.load_lens(), "file": filmlook.LENS_FILE})
+
+    def api_put_lens(self, query):
+        lens = check_lens(json.loads(self.read_body(64 * 1024)).get("lens"))
+        tmp = filmlook.LENS_FILE + ".part"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(filmlook.dump_lens(lens))
+        os.replace(tmp, filmlook.LENS_FILE)
+        filmlook.LENS = filmlook.load_lens()
+        self.send(200, {"lens": filmlook.LENS})
+
     def api_get_samples(self, query):
         self.send(200, {"samples": self.server.samples.scan(),
                         "folders": [{"label": label, "path": path, "exists": os.path.isdir(path)}
@@ -335,8 +369,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not entry:
             return self.send(404, {"error": "no such sample"})
         look = check_look(req.get("look"))
+        lens = check_lens(req["lens"]) if "lens" in req else None
+        edge = develop.edge_for({"lens": entry.get("lens", "")}, lens)
         started = time.perf_counter()
-        rgb = filmlook.develop(plain_positive(entry, data), look, develop.seed_of(data))
+        rgb = filmlook.develop(plain_positive(entry, data), look, develop.seed_of(data), edge)
         ms = round((time.perf_counter() - started) * 1000)
         buf = io.BytesIO()
         if req.get("format") == "png":
