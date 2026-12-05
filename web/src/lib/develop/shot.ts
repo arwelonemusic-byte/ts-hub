@@ -1,5 +1,5 @@
 /*
- * A KOKET negative's shot info (TS Props and Toys photo camera, TS_PhotoShotInfo): the camera writes it into the
+ * A KOKET negative's shot info (Koket Camera addon, TS_PhotoShotInfo): the camera writes it into the
  * JPEG as a COM segment, "look=portra;stock=koket_portret_400;exposure=12;roll=36;taken=2026-12-04T14:05:33Z;
  * neg=c41;base=EBA569". `neg` + `base` mark a negative (c41 colour, bw black and white) and how to invert it.
  * A lens filter adds "filter=red;ft=880:80:10" (already baked into the negative by the camera; shown only).

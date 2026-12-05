@@ -325,7 +325,7 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   page rather than a dialog so the link can go in Discord. An empty `MODS_HELP_IPS` hides the strip and 404s the page.
 - **«Проявка плёнки»** (`/koket`, user request 2026-12-04; `lib/develop/`, `components/koket/`, `tools/develop/`):
   a standalone page (no AppHeader, no link from the hub yet; design option C of the canvas
-  https://claude.ai/artifact/Qyx314XtArnMpazWQNZ1KW) for players who shot with the KOKET camera (TS Props and Toys)
+  https://claude.ai/artifact/Qyx314XtArnMpazWQNZ1KW) for players who shot with the KOKET camera (Koket Camera addon, split out of TS Props and Toys 2026-12-05)
   outside an event. The game saves every shot on film as a NEGATIVE (orange C-41 base for Портрет/Золото, grey for
   Пан) with its shot info in a JPEG COM segment (`look=..;stock=..;exposure=..;roll=..;taken=..;neg=c41|bw;base=RRGGBB`,
   parsed by `lib/develop/shot.ts` in the browser and again on the server). Members of the Discord (`inGuild`) drop the

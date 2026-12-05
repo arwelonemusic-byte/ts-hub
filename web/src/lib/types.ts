@@ -169,7 +169,7 @@ export interface FriendlyFireIncident {
 }
 
 /**
- * A photo a player took in the game with the TS Props and Toys camera: uploaded to the game server, graded and
+ * A photo a player took in the game with the KOKET camera (Koket Camera addon): uploaded to the game server, graded and
  * grained there («Фотокарточки» on a played game's page).
  */
 export interface GamePhoto {

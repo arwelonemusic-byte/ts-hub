@@ -4,7 +4,7 @@ import type { GamePhoto, PastEvent } from "@/lib/types";
 import { UPLOADS_DIR } from "@/lib/uploads";
 
 /**
- * «Фотокарточки»: photos players took during a game with the TS Props and Toys camera. The game server keeps each
+ * «Фотокарточки»: photos players took during a game with the KOKET camera (Koket Camera addon). The game server keeps each
  * one with the photographer's name ($profile:TS_PhotoUploads); a processing step on the box will grade and grain
  * them and store them under uploads/photos/<game>/. Until that exists there is no real source, so the roll is a
  * DEMO: in dev (or with HUB_PHOTOS_DEMO=1) every played game shows the same test roll from uploads/photos/demo,

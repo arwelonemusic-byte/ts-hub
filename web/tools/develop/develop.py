@@ -1,7 +1,7 @@
 """«Проявка плёнки» (/koket): develops one job's KOKET negatives into prints.
 
 Usage: python -I develop.py <job dir>
-  <job dir>/in/NN.jpg   the uploaded negatives, as the camera wrote them (TS Props and Toys, TS_PhotoNegative)
+  <job dir>/in/NN.jpg   the uploaded negatives, as the camera wrote them (Koket Camera addon, TS_PhotoNegative)
   <job dir>/out/        written here: NN.jpg (the print, q92 4:4:4) and NN_t.jpg (640 px, for the grid)
   <job dir>/manifest.json   written last: the prints in the order they were taken, and the files refused
 
