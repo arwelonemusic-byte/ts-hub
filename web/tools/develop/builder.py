@@ -11,7 +11,11 @@ looks.json; the hub uses a look once looks.json is committed and deployed AND a 
 (TS_FilmStockComponent.m_sLook). The Lens panel edits lens.json, each lens' edge blur (by the shot info's lens id,
 shared by every stock): it shows the profile of the sample's lens, and applies to negatives whose shot info names a
 lens there (the camera since 2026-12-05). None for "lens=none" (no lens on the camera, the lensless blur baked in),
-an unknown lens, or older negatives without the key (the game's blur baked in).
+an unknown lens, or older negatives without the key (the game's blur baked in). The Flash panel edits flash.json,
+each flash's dust (by the shot info's flash id, shared by every stock): it applies to negatives whose shot info names
+a flash there (the camera since 2026-12-07) and, while its "try" switch is on, to the sample on screen without the
+key (preview and Exact print only). The page places the dust itself (filmlook.dust_particles, same hash, same
+numbers), from each sample's seed (develop.seed_of).
 """
 import argparse
 import hashlib
@@ -59,6 +63,11 @@ NUMBERS = {"sat": (0, 3), "green_sat": (0, 3), "green_shift": (-90, 90), "sky_sa
 VECTORS = {"wb": (0.5, 2), "shadow_tint": (-0.3, 0.3), "highlight_tint": (-0.3, 0.3), "mono_mix": (-1, 2)}
 # A lens' edge blur (lens.json): its fields with their sane range
 EDGE_NUMBERS = {"amount": (0, 0.2), "radius": (0, 1.5), "smoothness": (0, 1.5)}
+FLASH_ID = LOOK_ID  # the shot info's flash= value (fe15u)
+# A flash's dust (flash.json): number fields and [min, max] range fields, with their sane range
+DUST_NUMBERS = {"count": (0, 500), "variation": (0, 2), "blob_share": (0, 1), "blob_light": (0, 1),
+                "blob_edge": (0, 1), "blob_rim": (0, 3), "speck_light": (0, 4)}
+DUST_RANGES = {"blob_size": (0.0001, 0.5), "speck_size": (0.1, 10)}
 
 
 class Samples:
@@ -73,14 +82,17 @@ class Samples:
 
     @staticmethod
     def describe(data):
-        """What the page needs to know about a JPEG: negative kind, base, look, stock (or a plain positive)."""
+        """What the page needs to know about a JPEG (its first 64 KB are enough): negative kind, base, look, stock (or
+        a plain positive), and the seed of its grain and dust (develop.seed_of)."""
+        seed = develop.seed_of(data)
         try:
             info = develop.shot_info(data)
         except develop.Refused:
-            return {"kind": "positive", "look": "", "stock": "", "base": ""}
+            return {"kind": "positive", "look": "", "stock": "", "base": "", "seed": seed}
         return {"kind": info["neg"], "look": info["look"], "stock": info.get("stock", ""),
                 "base": "".join(f"{c:02X}" for c in info["baseRgb"]), "baseRgb": info["baseRgb"],
-                "exposure": info.get("exposure", ""), "taken": info.get("taken", ""), "lens": info.get("lens", "")}
+                "exposure": info.get("exposure", ""), "taken": info.get("taken", ""), "lens": info.get("lens", ""),
+                "flash": info.get("flash", ""), "hold": info.get("hold") == "1", "seed": seed}
 
     def scan(self):
         found = []
@@ -243,6 +255,51 @@ def check_lens(lens):
     return {"title": title, "edge_blur": out}
 
 
+def check_flashes(flashes):
+    """A cleaned copy of the flashes by id from the page (flash.json; may be empty), or raises ValueError naming what is
+    wrong."""
+    if not isinstance(flashes, dict):
+        raise ValueError("flashes: an object expected")
+    cleaned = {}
+    for flash_id, flash in flashes.items():
+        if not FLASH_ID.match(flash_id):
+            raise ValueError(f"{flash_id}: a flash id is a-z, 0-9 and _, starting with a letter")
+        try:
+            cleaned[flash_id] = check_flash(flash)
+        except ValueError as e:
+            raise ValueError(f"{flash_id}: {e}")
+    return cleaned
+
+
+def check_flash(flash):
+    """A cleaned copy of one flash's settings from the page, or raises ValueError naming what is wrong."""
+    if not isinstance(flash, dict):
+        raise ValueError("flash: not an object")
+    title = flash.get("title", "")
+    if not isinstance(title, str) or len(title) > 200:
+        raise ValueError("flash title: text expected")
+    color = flash.get("color", filmlook.DEFAULT_FLASH_COLOR)
+    if not (isinstance(color, list) and len(color) == 3
+            and all(isinstance(c, (int, float)) and not isinstance(c, bool) and 0 <= c <= 2 for c in color)):
+        raise ValueError("color: three numbers in 0..2 expected")
+    dust = flash.get("dust")
+    if not isinstance(dust, dict):
+        raise ValueError("dust: an object expected")
+    out = {}
+    for field, (lo, hi) in DUST_NUMBERS.items():
+        v = dust.get(field)
+        if not (isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi):
+            raise ValueError(f"dust {field}: a number in {lo}..{hi} expected")
+        out[field] = v
+    for field, (lo, hi) in DUST_RANGES.items():
+        v = dust.get(field)
+        if not (isinstance(v, list) and len(v) == 2
+                and all(isinstance(c, (int, float)) and not isinstance(c, bool) and lo <= c <= hi for c in v)):
+            raise ValueError(f"dust {field}: [min, max] in {lo}..{hi} expected")
+        out[field] = list(v)
+    return {"title": title, "color": list(color), "dust": {f: out[f] for f in filmlook.DUST_FIELDS}}
+
+
 def check_looks(looks):
     if not isinstance(looks, dict) or not looks:
         raise ValueError("no looks")
@@ -354,6 +411,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         filmlook.LENSES = filmlook.load_lenses()
         self.send(200, {"lenses": filmlook.LENSES})
 
+    def api_get_flash(self, query):
+        self.send(200, {"flashes": filmlook.load_flashes(), "file": filmlook.FLASH_FILE})
+
+    def api_put_flash(self, query):
+        flashes = check_flashes(json.loads(self.read_body(64 * 1024)).get("flashes"))
+        tmp = filmlook.FLASH_FILE + ".part"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(filmlook.dump_flashes(flashes))
+        os.replace(tmp, filmlook.FLASH_FILE)
+        filmlook.FLASHES = filmlook.load_flashes()
+        self.send(200, {"flashes": filmlook.FLASHES})
+
     def api_get_samples(self, query):
         self.send(200, {"samples": self.server.samples.scan(),
                         "folders": [{"label": label, "path": path, "exists": os.path.isdir(path)}
@@ -382,16 +451,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send(200, self.server.samples.add_upload(name, data))
 
     def api_post_render(self, query):
-        """The print the hub would make of a sample in the look sent (JPEG q92 4:4:4 like the hub, or lossless PNG)."""
+        """The print the hub would make of a sample in the look sent (JPEG q92 4:4:4 like the hub, or lossless PNG).
+        try_flash: a flash id to treat a sample without the flash key as lit by (the Flash panel's try switch)."""
         req = json.loads(self.read_body(1024 * 1024))
         entry, data = self.server.samples.get(req.get("id", ""))
         if not entry:
             return self.send(404, {"error": "no such sample"})
         look = check_look(req.get("look"))
         lenses = check_lenses(req["lenses"]) if "lenses" in req else None
+        flashes = check_flashes(req["flashes"]) if "flashes" in req else None
         edge = develop.edge_for({"lens": entry.get("lens", "")}, lenses)
+        flash_id = entry.get("flash", "") or str(req.get("try_flash", ""))
+        flash = develop.flash_for({"flash": flash_id, "lens": entry.get("lens", "")}, flashes)
         started = time.perf_counter()
-        rgb = filmlook.develop(plain_positive(entry, data), look, develop.seed_of(data), edge)
+        rgb = filmlook.develop(plain_positive(entry, data), look, develop.seed_of(data), edge, flash)
         ms = round((time.perf_counter() - started) * 1000)
         buf = io.BytesIO()
         if req.get("format") == "png":

@@ -10,7 +10,11 @@ neg=c41|bw;base=RRGGBB"). The negative is inverted with its own base (pos = 255 
 is grey already) and then given its stock's look by filmlook.develop. A negative whose shot info names a lens of
 lens.json ("lens=helios44", the camera since 2026-12-05) has sharp edges: that lens' soft edges are added first, the
 same for every stock. Any other negative gets none: "lens=none" (shot with no lens on the camera; its lensless blur
-is baked in), an unknown lens, or no lens key (older shots, the game's own edge blur baked in). Progress goes to
+is baked in), an unknown lens, or no lens key (older shots, the game's own edge blur baked in). A negative whose shot
+info names a flash of flash.json ("flash=fe15u") gets that flash's dust: random blobs and specks in the air its light
+caught, the same for the same negative. Negatives of one roll and frame ("rollid" + "exposure") where all but the last
+say "hold=1" (the film wasn't wound on) are a double exposure: their light is added up and printed as one picture
+(frame_groups / develop_frame; the manifest lists them under "sources", with "exposures"). Progress goes to
 stdout as "progress <done> <total>" lines; the hub reads them.
 """
 import io
@@ -113,9 +117,20 @@ def edge_for(info, lenses=None):
     return lens.get("edge_blur") if lens else None
 
 
-def develop(data, info, look=None, lenses=None):
+def flash_for(info, flashes=None):
+    """The flash that lit the shot, from flash.json (or from the flashes given: the Film Builder), when its shot info
+    names one there ("flash=fe15u"): its dust goes into the print. None without the key, for an unknown flash, and for
+    a shot with no lens on the camera ("lens=none": the open mount spreads any dust over the whole frame)."""
+    flash_id = info.get("flash", "")
+    if not flash_id or info.get("lens", "") == filmlook.NO_LENS:
+        return None
+    return (filmlook.FLASHES if flashes is None else flashes).get(flash_id)
+
+
+def develop(data, info, look=None, lenses=None, flashes=None):
     """The negative's bytes → the print as uint8 RGB, in the shot's look (or the look given: the Film Builder)."""
-    return filmlook.develop(positive(decode(data), info), look or info["look"], seed_of(data), edge_for(info, lenses))
+    return filmlook.develop(positive(decode(data), info), look or info["look"], seed_of(data), edge_for(info, lenses),
+                            flash_for(info, flashes))
 
 
 def save(rgb, path, quality, subsampling):
@@ -127,6 +142,43 @@ def save(rgb, path, quality, subsampling):
     return {"size": len(data), "crc": zlib.crc32(data)}
 
 
+def frame_groups(frames):
+    """The prints a set of negatives makes, as groups of (name, info): one negative each, except a double (multiple)
+    exposure: negatives of the same roll ("rollid") and frame number, in the order taken, where every one but the last
+    says the film was not wound on after it ("hold=1"). Two of the same number without the mark are a slip of the
+    count (the game lost a shutter message), not an exposure the photographer meant: printed apart. A held frame whose
+    next exposure isn't there is printed as it is."""
+    groups, by_frame = [], {}
+    for name, info in frames:
+        roll_id, exposure = info.get("rollid", ""), info.get("exposure", "")
+        if roll_id and exposure.isdigit() and int(exposure) > 0:
+            by_frame.setdefault((roll_id, int(exposure)), []).append((name, info))
+        else:
+            groups.append([(name, info)])
+    for members in by_frame.values():
+        members.sort(key=lambda m: (m[1].get("taken", ""), m[0]))
+        run = []
+        for name, info in members:
+            run.append((name, info))
+            if info.get("hold") != "1":
+                groups.append(run)
+                run = []
+        if run:
+            groups.append(run)
+    return groups
+
+
+def develop_frame(exposures):
+    """A frame's negatives as (bytes, decoded pixels, shot info): one, or several exposures of a double exposure → the
+    print as uint8 RGB, in the first's look. Each exposure brings its own light (its base, flash dust and lens edges:
+    filmlook.exposure_light); several are added up on the first's frame (filmlook.combine_exposures), then the stock
+    prints them once."""
+    lights = [filmlook.exposure_light(positive(pixels, info), seed_of(data), edge_for(info), flash_for(info))
+              for data, pixels, info in exposures]
+    light = lights[0] if len(lights) == 1 else filmlook.combine_exposures(lights)
+    return filmlook.print_light(light, exposures[0][2]["look"], seed_of(exposures[0][0]))
+
+
 def main(job):
     src = os.path.join(job, "in")
     out = os.path.join(job, "out")
@@ -135,37 +187,64 @@ def main(job):
     total = len(names)
     developed, refused = [], []
     print(f"progress 0 {total}", flush=True)
-    for done, name in enumerate(names, 1):
-        with open(os.path.join(src, name), "rb") as f:
-            data = f.read()
+    # The shot info of every negative first (the COM segment sits in the first 64 KB), so the exposures of one frame
+    # can be found before anything is developed
+    frames = []
+    for name in names:
         try:
-            info = shot_info(data)
-            rgb = develop(data, info)
-            stem = os.path.splitext(name)[0]
-            full = save(rgb, os.path.join(out, stem + ".jpg"), 92, 0)
-            thumb = Image.fromarray(rgb)
-            thumb.thumbnail((THUMB_SIDE, THUMB_SIDE), Image.LANCZOS)
-            small = save(np.asarray(thumb), os.path.join(out, stem + "_t.jpg"), 85, 0)
-            developed.append({
-                "source": name,
-                "file": stem + ".jpg",
-                "thumb": stem + "_t.jpg",
-                "width": int(rgb.shape[1]),
-                "height": int(rgb.shape[0]),
-                "size": full["size"],
-                "crc": full["crc"],
-                "look": info["look"],
-                "negative": info["neg"],
-                "stock": info.get("stock", ""),
-                "exposure": int(info["exposure"]) if info.get("exposure", "").isdigit() else 0,
-                "roll": int(info["roll"]) if info.get("roll", "").isdigit() else 0,
-                "taken": info.get("taken", ""),
-                "filter": info.get("filter", ""),
-            })
+            with open(os.path.join(src, name), "rb") as f:
+                frames.append((name, shot_info(f.read(65536))))
         except Refused as e:
             refused.append({"source": name, "reason": str(e)})
         except Exception as e:  # a broken file must not take the roll down with it
             refused.append({"source": name, "reason": "unreadable", "detail": f"{type(e).__name__}: {e}"[:200]})
+    done = len(refused)
+    for group in frame_groups(frames):
+        members, exposures = [], []
+        for name, info in group:
+            try:
+                with open(os.path.join(src, name), "rb") as f:
+                    data = f.read()
+                # a broken negative is refused alone; the frame's other exposures still print
+                exposures.append((data, decode(data), info))
+                members.append((name, info))
+            except Exception as e:
+                refused.append({"source": name, "reason": "unreadable", "detail": f"{type(e).__name__}: {e}"[:200]})
+        try:
+            if members:
+                infos = [info for _, info in members]
+                rgb = develop_frame(exposures)
+                name, info = members[0]
+                stem = os.path.splitext(name)[0]
+                full = save(rgb, os.path.join(out, stem + ".jpg"), 92, 0)
+                thumb = Image.fromarray(rgb)
+                thumb.thumbnail((THUMB_SIDE, THUMB_SIDE), Image.LANCZOS)
+                small = save(np.asarray(thumb), os.path.join(out, stem + "_t.jpg"), 85, 0)
+                photo = {
+                    "source": name,
+                    "file": stem + ".jpg",
+                    "thumb": stem + "_t.jpg",
+                    "width": int(rgb.shape[1]),
+                    "height": int(rgb.shape[0]),
+                    "size": full["size"],
+                    "crc": full["crc"],
+                    "look": info["look"],
+                    "negative": info["neg"],
+                    "stock": info.get("stock", ""),
+                    "exposure": int(info["exposure"]) if info.get("exposure", "").isdigit() else 0,
+                    "roll": int(info["roll"]) if info.get("roll", "").isdigit() else 0,
+                    "taken": info.get("taken", ""),
+                    "filter": next((i.get("filter") for i in infos if i.get("filter")), ""),
+                    "flash": next((i.get("flash") for i in infos if i.get("flash")), ""),
+                }
+                if len(members) > 1:
+                    photo["exposures"] = len(members)
+                    photo["sources"] = [n for n, _ in members]
+                developed.append(photo)
+        except Exception as e:  # a broken file must not take the roll down with it
+            for name, _ in members:
+                refused.append({"source": name, "reason": "unreadable", "detail": f"{type(e).__name__}: {e}"[:200]})
+        done += len(group)
         print(f"progress {done} {total}", flush=True)
 
     developed.sort(key=lambda p: (p["taken"], p["exposure"], p["source"]))

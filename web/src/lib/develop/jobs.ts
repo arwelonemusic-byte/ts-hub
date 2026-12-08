@@ -75,6 +75,12 @@ export interface DevelopedPhoto {
   taken: string;
   /** Lens filter id, "" or absent without one (galleries developed before filters have none). */
   filter?: string;
+  /** Id of the flash that fired for the frame, "" or absent without one (galleries developed before the flash have none). */
+  flash?: string;
+  /** A double (multiple) exposure: how many exposures the frame got (absent for a single one). */
+  exposures?: number;
+  /** ... and its negatives' names as uploaded, in the order taken (the first is `name`). */
+  sources?: string[];
   /** The negative's name as uploaded. */
   name: string;
 }
@@ -261,7 +267,11 @@ export async function getGallery(token: string, owner: string): Promise<Gallery 
       token,
       createdAt: job.createdAt,
       expiresAt: expiresAt(job) ?? job.createdAt,
-      photos: manifest.photos.map(({ source, ...p }) => ({ ...p, name: nameOf(source) })),
+      photos: manifest.photos.map(({ source, sources, ...p }) => ({
+        ...p,
+        name: nameOf(source),
+        ...(sources ? { sources: sources.map(nameOf) } : {}),
+      })),
       refused: manifest.refused.map((r) => ({ name: nameOf(r.source), reason: r.reason })),
     };
   } catch {

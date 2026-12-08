@@ -286,6 +286,108 @@ function edgeShare(blur, r) {
   return blur.amount * t * t * (3 - 2 * t);
 }
 
+// filmlook step 0-, the flash's dust. The particles are worked out here exactly as filmlook.dust_particles does (the
+// same hash, the same double arithmetic), so the preview places the same dust as the developer without asking it.
+const DUST_SALT = 0xd0571e55; // filmlook.DUST_SALT
+const MAX_DUST = 2000; // filmlook.MAX_DUST
+
+/** filmlook.hash32: Chris Wellons' lowbias32 on unsigned 32-bit integers. */
+function hash32(x) {
+  x >>>= 0;
+  x = (x ^ (x >>> 16)) >>> 0;
+  x = Math.imul(x, 0x7feb352d) >>> 0;
+  x = (x ^ (x >>> 15)) >>> 0;
+  x = Math.imul(x, 0x846ca68b) >>> 0;
+  return (x ^ (x >>> 16)) >>> 0;
+}
+
+/** filmlook.dust_particles: [blob, x, y, size, light] per particle, in px of a w × h frame (y from the top). */
+function dustParticles(w, h, dust, seed) {
+  const short = Math.min(h, w);
+  const scale = Math.max(h, w) / 1500;
+  const base = hash32((seed ^ DUST_SALT) >>> 0);
+  const u = (n) => (hash32((base ^ n) >>> 0) + 0.5) / 4294967296;
+  const spread = dust.variation || 0;
+  const z = Math.sqrt(-2 * Math.log(u(0))) * Math.cos(2 * Math.PI * u(1));
+  const mean = (dust.count || 0) * Math.exp(spread * z - (spread * spread) / 2);
+  const n = Math.min(Math.trunc(Math.max(mean, 0) + u(2)), MAX_DUST);
+  const [blobLo, blobHi] = (dust.blob_size || [0.01, 0.05]).map((v) => Math.max(v, 1e-6));
+  const [speckLo, speckHi] = dust.speck_size || [0.6, 1.4];
+  const share = dust.blob_share || 0;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const k = 3 + 5 * i;
+    const ux = u(k), uy = u(k + 1), kind = u(k + 2), size = u(k + 3), light = u(k + 4);
+    if (kind < share) {
+      const radius = Math.exp(Math.log(blobLo) + size * (Math.log(blobHi) - Math.log(blobLo))) * short;
+      out.push([true, ux * w, uy * h, radius, (dust.blob_light || 0) * (0.35 + 0.65 * light)]);
+    } else {
+      const sigma = (speckLo + size * (speckHi - speckLo)) * scale;
+      out.push([false, ux * w, uy * h, sigma, (dust.speck_light || 0) * (0.1 + 0.9 * light * light)]);
+    }
+  }
+  return out;
+}
+
+/** filmlook.dust_spots: [blob, x, y, size, light, x0, x1, y0, y1] of the particles that reach the frame. */
+function dustSpots(parts, dust, w, h) {
+  const edgeShare = dust.blob_edge ?? 0.2;
+  const out = [];
+  for (const [blob, x, y, raw, light] of parts) {
+    let size = raw;
+    let reach;
+    if (blob) reach = size + Math.max(edgeShare * size, 1);
+    else {
+      size = Math.max(size, 0.5);
+      reach = 4 * size;
+    }
+    const x0 = Math.max(Math.trunc(x - reach), 0), x1 = Math.min(Math.ceil(x + reach), w);
+    const y0 = Math.max(Math.trunc(y - reach), 0), y1 = Math.min(Math.ceil(y + reach), h);
+    if (x0 < x1 && y0 < y1) out.push([blob, x, y, size, light, x0, x1, y0, y1]);
+  }
+  return out;
+}
+
+// filmlook.add_dust: every spot's light added to the linear image, in the flash's colour. u_parts holds two texels per
+// spot: (x, y, size: + a blob's radius / - a speck's sigma, light) and the pixels it reaches (x0, x1, y0, y1), in image
+// px with rows from the top (the canvas' row 0 is the image's bottom).
+const FRAG_DUST = HEAD + `
+uniform sampler2D u_lin;
+uniform sampler2D u_parts;
+uniform int u_n;
+uniform vec3 u_color;
+uniform float u_bedge;   // blob_edge: a blob's edge as a share of its radius (at least a pixel)
+uniform float u_rim;     // blob_rim
+uniform int u_h;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float col = float(p.x);
+  float row = float(u_h - 1 - p.y);
+  float acc = 0.0;
+  for (int k = 0; k < u_n; k++) {
+    vec4 b = texelFetch(u_parts, ivec2(k, 1), 0);
+    if (col < b.x || col >= b.y || row < b.z || row >= b.w) continue;
+    vec4 a = texelFetch(u_parts, ivec2(k, 0), 0);
+    float dx = (col + 0.5) - a.x;
+    float dy = (row + 0.5) - a.y;
+    float d = sqrt(dx * dx + dy * dy);
+    float spot;
+    if (a.z > 0.0) {
+      float size = a.z;
+      float edge = max(u_bedge * size, 1.0);
+      float t = clamp((d - (size - edge / 2.0)) / edge, 0.0, 1.0);
+      float inside = 1.0 - t * t * (3.0 - 2.0 * t);
+      float r = clamp((d / size - 0.5) / 0.5, 0.0, 1.0);
+      spot = inside * (1.0 + u_rim * r * r * (3.0 - 2.0 * r));
+    } else {
+      float s = -a.z;
+      spot = exp(-(d * d) / (2.0 * s * s));
+    }
+    acc += a.w * spot;
+  }
+  o = vec4(texelFetch(u_lin, p, 0).rgb + acc * u_color, 1.0);
+}`;
+
 // filmlook step 1a, diffusion: the light above the threshold, which the filter scatters (keeping its colour)
 const DIFFUSION = `
 uniform float u_dthr;
@@ -453,6 +555,7 @@ class Engine {
       invert: this.program(FRAG_INVERT),
       blur: this.program(FRAG_BLUR),
       edge: this.program(FRAG_EDGE),
+      dust: this.program(FRAG_DUST),
       hi: this.program(FRAG_HI),
       dsrc: this.program(FRAG_DSRC),
       dmix: this.program(FRAG_DMIX),
@@ -463,6 +566,8 @@ class Engine {
     this.dummy = this.texture(1, 1, gl.RGBA32F, gl.RGBA, gl.FLOAT, new Float32Array(4));
     this.lutTex = this.texture(4096, 1, gl.R32F, gl.RED, gl.FLOAT, null);
     this.kernTex = this.texture(KERNEL_MAX, 1, gl.R32F, gl.RED, gl.FLOAT, null);
+    this.partsTex = null; // the dust's spots, two texels each (FRAG_DUST)
+    this.partsCap = 0;
     this.w = 0;
     this.h = 0;
     this.cache = {};
@@ -577,6 +682,7 @@ class Engine {
       const F1 = [gl.R32F, gl.RED, gl.FLOAT];
       this.neg = this.sizedTexture(gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE);
       this.lin = this.sizedTexture(...F4);
+      this.dusty = this.sizedTexture(...F4);
       this.edge = this.sizedTexture(...F4);
       this.soft = this.sizedTexture(...F4);
       this.dsrc = this.sizedTexture(...F4);
@@ -602,21 +708,61 @@ class Engine {
     this.cache = {};
   }
 
-  /** edge: the lens' edge blur to add first (lens.json edge_blur), or null when the negative has it baked in. */
-  render(look, mode, edge = null) {
+  /** The dust's spots (dustSpots) into the texture FRAG_DUST reads. */
+  uploadDust(spots) {
+    const gl = this.gl;
+    const n = Math.max(spots.length, 1);
+    const data = new Float32Array(n * 8);
+    spots.forEach(([blob, x, y, size, light, x0, x1, y0, y1], k) => {
+      data.set([x, y, blob ? size : -size, light], k * 4);
+      data.set([x0, x1, y0, y1], (n + k) * 4);
+    });
+    if (n > this.partsCap || !this.partsTex) {
+      if (this.partsTex) gl.deleteTexture(this.partsTex);
+      this.partsCap = Math.max(n, 64);
+      this.partsTex = this.texture(this.partsCap, 2, gl.RGBA32F, gl.RGBA, gl.FLOAT, null);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.partsTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, n, 1, gl.RGBA, gl.FLOAT, data.subarray(0, n * 4));
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 1, n, 1, gl.RGBA, gl.FLOAT, data.subarray(n * 4));
+  }
+
+  /** edge: the lens' edge blur to add first (lens.json edge_blur), or null when the negative has it baked in.
+   *  dust: the flash's dust to add before it (dustFor), or null. */
+  render(look, mode, edge = null, dust = null) {
     if (!this.w) return;
     const scale = Math.max(this.w, this.h) / 1500;
     if (mode === "before") {
       this.pass(this.progs.main, null, { u_lin: ["tex", this.lin], u_mode: ["i", 1] });
       return;
     }
+    // 0-. the flash's dust: light in front of the lens, so everything after treats it as the scene
+    let src = this.lin;
+    const dustKey = dust ? dust.key : "";
+    if (this.cache.dust !== dustKey) {
+      if (dustKey) {
+        this.uploadDust(dust.spots);
+        this.pass(this.progs.dust, this.dusty, {
+          u_lin: ["tex", this.lin],
+          u_parts: ["tex", this.partsTex],
+          u_n: ["i", dust.spots.length],
+          u_color: ["v3", dust.color],
+          u_bedge: ["f", dust.edge],
+          u_rim: ["f", dust.rim],
+          u_h: ["i", this.h],
+        });
+      }
+      this.cache.dust = dustKey;
+      this.cache.edge = undefined;
+    }
+    if (dustKey) src = this.dusty;
     // 0. the lens' edge blur, the same for every stock
-    let lin = this.lin;
+    let lin = src;
     const edgeKey = edge && edge.amount > 0 ? JSON.stringify([edge.amount, edge.radius, edge.smoothness]) : "";
     if (this.cache.edge !== edgeKey) {
       if (edgeKey) {
         this.pass(this.progs.edge, this.edge, {
-          u_lin: ["tex", this.lin],
+          u_lin: ["tex", src],
           u_edge: ["v3", [edge.amount, edge.radius, edge.smoothness]],
           u_edgeGeo: ["v3", [this.w / 2, this.h / 2, Math.hypot(this.h, this.w) / 2]],
           u_taps: ["i", edgeTaps(edge.amount, this.w, this.h)],
@@ -947,6 +1093,10 @@ const S = {
   lenses: null,      // lens id → lens (lens.json) as edited: its edge blur, shared by every stock
   lensesSaved: null, // ... as in lens.json
   lensId: "",        // the lens the Lens panel shows: the sample's, else the one shown last
+  flashes: null,      // flash id → flash (flash.json) as edited: its dust, shared by every stock
+  flashesSaved: null, // ... as in flash.json
+  flashId: "",        // the flash the Flash panel shows: the sample's, else the one shown last
+  flashTry: false,    // also show the shown flash's dust on negatives without the flash key (preview only)
 };
 let engine = null;
 let curve = null;
@@ -965,6 +1115,49 @@ const sampleTakesLens = () => !!sampleLensId();
 const shownLens = () => (S.lenses ? S.lenses[S.lensId] : undefined);
 const shownLensSaved = () => (S.lensesSaved ? S.lensesSaved[S.lensId] : undefined);
 const lensDirty = () => !!S.lenses && !same(S.lenses, S.lensesSaved);
+/** The flash.json id of the flash that lit the sample on screen (develop.flash_for), or "": its shot info names a flash
+ *  there and it had a lens. */
+const sampleFlashId = () => {
+  const s = S.sample;
+  const id = s ? s.flash : "";
+  return id && s.lens !== NO_LENS && S.flashes && Object.hasOwn(S.flashes, id) ? id : "";
+};
+/** The flash whose dust the sample on screen gets in the preview and Exact print: its own, or the shown one while
+ *  the try switch is on and the sample has no flash key (never with lens=none, like the developer). */
+const sampleDustFlashId = () => {
+  const own = sampleFlashId();
+  if (own) return own;
+  const s = S.sample;
+  return S.flashTry && s && !s.flash && s.lens !== NO_LENS && shownFlash() ? S.flashId : "";
+};
+/** The flash the Flash panel shows, as edited / as in flash.json. */
+const shownFlash = () => (S.flashes ? S.flashes[S.flashId] : undefined);
+const shownFlashSaved = () => (S.flashesSaved ? S.flashesSaved[S.flashId] : undefined);
+const flashDirty = () => !!S.flashes && !same(S.flashes, S.flashesSaved);
+
+let dustMemo = { key: null, value: null };
+/** What the engine needs to draw the dust of this flash (flash.json entry) on the sample on screen, or null. */
+function dustFor(flash) {
+  const s = S.sample;
+  if (!flash || !s || !engine || !engine.w || s.seed === undefined) return null;
+  const key = JSON.stringify([s.id, s.seed, engine.w, engine.h, flash.dust, flash.color]);
+  if (dustMemo.key !== key) {
+    const parts = dustParticles(engine.w, engine.h, flash.dust, s.seed);
+    dustMemo = {
+      key,
+      value: {
+        key,
+        particles: parts.length,
+        blobs: parts.filter((p) => p[0]).length,
+        spots: dustSpots(parts, flash.dust, engine.w, engine.h),
+        color: flash.color || [1, 0.97, 0.92],
+        edge: flash.dust.blob_edge ?? 0.2,
+        rim: flash.dust.blob_rim || 0,
+      },
+    };
+  }
+  return dustMemo.value;
+}
 
 function status(text, error = false) {
   const s = $("status");
@@ -989,11 +1182,17 @@ function draw() {
   if (!engine || !engine.w || !S.cur) return;
   const savedLook = S.saved[S.cur];
   const lensId = sampleLensId();
-  if (S.hold === "saved" && savedLook) engine.render(savedLook, "look", lensId ? S.lensesSaved[lensId].edge_blur : null);
-  else engine.render(cur(), S.hold === "before" ? "before" : "look", lensId ? S.lenses[lensId].edge_blur : null);
+  const flashId = sampleDustFlashId();
+  if (S.hold === "saved" && savedLook) {
+    engine.render(savedLook, "look", lensId ? S.lensesSaved[lensId].edge_blur : null,
+      flashId ? dustFor(S.flashesSaved[flashId]) : null);
+  } else {
+    engine.render(cur(), S.hold === "before" ? "before" : "look", lensId ? S.lenses[lensId].edge_blur : null,
+      flashId ? dustFor(S.flashes[flashId]) : null);
+  }
   const badge = $("badge");
   const text = S.hold === "before" ? "BEFORE · the plain positive"
-    : S.hold === "saved" ? (savedLook ? "SAVED · as in looks.json and lens.json" : "not saved yet")
+    : S.hold === "saved" ? (savedLook ? "SAVED · as in looks.json, lens.json and flash.json" : "not saved yet")
       : S.exact ? `EXACT PRINT · the hub's developer, ${S.exact.ms} ms` : "";
   badge.textContent = text;
   badge.hidden = !text;
@@ -1125,7 +1324,18 @@ async function save() {
       const ldata = await lres.json();
       S.lensesSaved = clone(ldata.lenses);
       S.lenses = clone(ldata.lenses);
-      lensNote = " and the lens to lens.json";
+      lensNote = ", the lens to lens.json";
+    }
+    if (flashDirty()) {
+      const fres = await api("/api/flash", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ flashes: S.flashes }),
+      });
+      const fdata = await fres.json();
+      S.flashesSaved = clone(fdata.flashes);
+      S.flashes = clone(fdata.flashes);
+      lensNote += ", the flash to flash.json";
     }
     buildPanel();
     renderStocks();
@@ -1146,9 +1356,10 @@ function refreshMeta() {
   const dirty = unsavedIds();
   const u = $("unsaved");
   const lens = lensDirty();
-  u.hidden = dirty.size === 0 && !lens;
+  const flash = flashDirty();
+  u.hidden = dirty.size === 0 && !lens && !flash;
   const stocks = dirty.size === 1 ? "1 stock" : dirty.size ? `${dirty.size} stocks` : "";
-  u.textContent = `${[stocks, lens ? "the lens" : ""].filter(Boolean).join(" + ")} unsaved`;
+  u.textContent = `${[stocks, lens ? "the lens" : "", flash ? "the flash" : ""].filter(Boolean).join(" + ")} unsaved`;
   $("undo").disabled = !(S.undo[id] && S.undo[id].length) && S.committed[id] === JSON.stringify(look);
   $("redo").disabled = !(S.redo[id] && S.redo[id].length);
   $("revert").disabled = !S.saved[id] || same(S.saved[id], look);
@@ -1336,6 +1547,7 @@ function buildPanel() {
   const look = cur();
   if (!look) return;
   buildLensPanel(root);
+  buildFlashPanel(root);
   const stockHead = el("div", "lens-head stock-head-row");
   stockHead.append(el("span", "", "Stock"), el("span", "lens-name", S.cur));
   root.append(stockHead);
@@ -1545,6 +1757,95 @@ function buildEdgeGraph(body) {
   new ResizeObserver(drawGraph).observe(c);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Flash panel: a flash of flash.json (the sample's), the same for every stock
+
+/** A slider for one field of the shown flash's dust (field, or field[idx] of a [min, max] range); no undo steps, like
+ *  the lens': "As saved" and double-click bring it back. */
+function flashSlider(field, idx, label, min, max, step) {
+  const pick = (flash) => {
+    const d = flash?.dust;
+    if (!d || d[field] === undefined) return undefined;
+    return idx === null ? d[field] : d[field][idx];
+  };
+  return makeSlider(label, min, max, step, {
+    get: () => pick(shownFlash()),
+    set: (v) => {
+      const d = shownFlash().dust;
+      if (idx === null) d[field] = v;
+      else d[field][idx] = v;
+    },
+    saved: () => pick(shownFlashSaved()),
+    commit: () => {},
+  });
+}
+
+function buildFlashPanel(root) {
+  if (!shownFlash()) return;
+  const box = el("div", "lens-box");
+  const head = el("div", "lens-head");
+  const name = el("span", "lens-name");
+  showers.push(() => {
+    name.textContent = `${shownFlash().title || S.flashId} · every stock`;
+    name.title = `flash.json "${S.flashId}": negatives whose shot info says flash=${S.flashId}`;
+  });
+  head.append(el("span", "", "Flash"), name);
+  box.append(head);
+  const det = el("details");
+  det.open = openGroups.get("Dust") !== false;
+  det.addEventListener("toggle", () => openGroups.set("Dust", det.open));
+  det.append(el("summary", "", "Dust"));
+  const body = el("div", "group");
+  const applies = el("div", "sub lens-applies");
+  showers.push(() => {
+    const s = S.sample;
+    const flashId = sampleDustFlashId();
+    const dust = flashId ? dustFor(S.flashes[flashId]) : null;
+    const counted = dust ? `: ${dust.particles} particles, ${dust.blobs} of them blobs` : "";
+    applies.classList.toggle("off", !flashId);
+    applies.textContent = !s ? ""
+      : sampleFlashId() ? `On this negative: its shot info names the flash (${s.flash})${counted}.`
+        : s.lens === NO_LENS ? "Not on this negative: shot with no lens on the camera (lens=none), which spreads any dust over the whole frame."
+          : s.flash ? `Not on this negative: its flash (${s.flash}) has no profile in flash.json.`
+            : flashId ? `Tried on this negative, which has no flash key${counted}. Preview and Exact print only.`
+              : "Not on this negative: no flash key (shot without the flash, or before 2026-12-07). 'Try' shows the dust anyway.";
+  });
+  const chips = el("div", "chips");
+  const tryIt = el("button", "", "Try on negatives without the key");
+  tryIt.title = "Show this flash's dust on negatives whose shot info has no flash key (your older flash shots). "
+    + "Preview and Exact print only; nothing is saved.";
+  tryIt.onclick = () => { S.flashTry = !S.flashTry; changed(false); };
+  showers.push(() => tryIt.classList.toggle("on", S.flashTry));
+  const asSaved = el("button", "", "As saved");
+  asSaved.title = "Back to flash.json";
+  asSaved.onclick = () => { S.flashes[S.flashId] = clone(shownFlashSaved()); changed(false); };
+  const none = el("button", "", "Off");
+  none.title = "No dust (Particles 0)";
+  none.onclick = () => { shownFlash().dust.count = 0; changed(false); };
+  chips.append(tryIt, asSaved, none);
+  body.append(applies, chips);
+  body.append(flashSlider("count", null, "Particles", 0, 150, 1));
+  body.append(flashSlider("variation", null, "Variation", 0, 1.5, 0.05));
+  body.append(flashSlider("blob_share", null, "Blobs: share", 0, 1, 0.01));
+  body.append(flashSlider("blob_size", 0, "Blobs: smallest", 0.002, 0.2, 0.001));
+  body.append(flashSlider("blob_size", 1, "Blobs: largest", 0.002, 0.2, 0.001));
+  body.append(flashSlider("blob_light", null, "Blobs: light", 0, 0.2, 0.001));
+  body.append(flashSlider("blob_edge", null, "Blobs: edge", 0, 1, 0.01));
+  body.append(flashSlider("blob_rim", null, "Blobs: rim", 0, 2, 0.05));
+  body.append(flashSlider("speck_size", 0, "Specks: smallest", 0.3, 5, 0.05));
+  body.append(flashSlider("speck_size", 1, "Specks: largest", 0.3, 5, 0.05));
+  body.append(flashSlider("speck_light", null, "Specks: light", 0, 2, 0.01));
+  body.append(el("div", "sub", "Dust in the air the flash lit, random but the same for the same negative, added as light "
+    + "before the lens and the film (so it shows on dark areas and fades into bright ones). Particles: how many on an "
+    + "average frame; Variation: how much that changes from frame to frame. Blobs are out-of-focus particles: share of "
+    + "them, radius range as a share of the frame's short side, light at most (linear), edge softness as a share of "
+    + "the radius, and how much brighter the rim is. Specks are sharp: size range in px at 1500 px wide, light at most "
+    + "(most are faint, a few bright)."));
+  det.append(body);
+  box.append(det);
+  root.append(box);
+}
+
 function buildIdentity(body, look) {
   const seg = el("div", "type-seg");
   const colour = el("button", "", "Colour negative");
@@ -1720,7 +2021,10 @@ function buildVignetteGraph(body) {
 // Samples
 
 function sampleLabel(s) {
-  return s.kind === "c41" ? "colour" : s.kind === "bw" ? "B&W" : "positive";
+  const kind = s.kind === "c41" ? "colour" : s.kind === "bw" ? "B&W" : "positive";
+  // flash: the shot info's flash id (the camera's flash lit the frame); hold: the film wasn't wound on after it, so
+  // the hub prints it together with the frame's next exposure (the builder shows each exposure alone)
+  return `${kind}${s.flash ? " + flash" : ""}${s.hold ? " · held" : ""}`;
 }
 
 function renderSamples() {
@@ -1756,6 +2060,7 @@ async function loadSamples() {
 async function selectSample(s) {
   S.sample = s;
   if (sampleTakesLens()) S.lensId = sampleLensId(); // the Lens panel shows this negative's lens
+  if (sampleFlashId()) S.flashId = sampleFlashId(); // ... and the Flash panel its flash
   for (const li of $("samples").children) li.classList.toggle("on", li.dataset.id === s.id);
   status(`Loading ${s.name}…`);
   try {
@@ -1807,16 +2112,19 @@ async function exactPrint() {
   commit();
   const look = clone(cur());
   const lenses = clone(S.lenses);
+  const flashes = clone(S.flashes);
+  const tryFlash = S.flashTry ? S.flashId : "";
   status("Rendering with the hub's developer…");
   try {
     const res = await api("/api/render", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: S.sample.id, look, lenses }),
+      body: JSON.stringify({ id: S.sample.id, look, lenses, flashes, try_flash: tryFlash }),
     });
     const ms = res.headers.get("X-Render-Ms");
     const blob = await res.blob();
-    if (!same(look, cur()) || !same(lenses, S.lenses)) return status("");
+    if (!same(look, cur()) || !same(lenses, S.lenses) || !same(flashes, S.flashes)
+      || tryFlash !== (S.flashTry ? S.flashId : "")) return status("");
     const img = $("exactImg");
     if (img.src) URL.revokeObjectURL(img.src);
     img.src = URL.createObjectURL(blob);
@@ -1835,12 +2143,15 @@ async function checkAccuracy() {
   status("Comparing the preview with the hub's developer, grain off…");
   try {
     const lensId = sampleLensId();
-    engine.render(look, "look", lensId ? S.lenses[lensId].edge_blur : null);
+    const flashId = sampleDustFlashId();
+    engine.render(look, "look", lensId ? S.lenses[lensId].edge_blur : null, flashId ? dustFor(S.flashes[flashId]) : null);
     const mine = engine.read();
     const res = await api("/api/render", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: S.sample.id, look, lenses: S.lenses, format: "png" }),
+      body: JSON.stringify({
+        id: S.sample.id, look, lenses: S.lenses, flashes: S.flashes, try_flash: S.flashTry ? S.flashId : "", format: "png",
+      }),
     });
     const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
     const c = new OffscreenCanvas(bmp.width, bmp.height);
@@ -1975,7 +2286,7 @@ function wire() {
   });
   addEventListener("beforeunload", (e) => {
     commit();
-    if (unsavedIds().size || lensDirty()) e.preventDefault();
+    if (unsavedIds().size || lensDirty() || flashDirty()) e.preventDefault();
   });
 }
 
@@ -1991,6 +2302,10 @@ async function init() {
     S.lensesSaved = clone(lensData.lenses);
     S.lenses = clone(lensData.lenses);
     S.lensId = Object.keys(S.lenses)[0] || "";
+    const flashData = await (await api("/api/flash")).json();
+    S.flashesSaved = clone(flashData.flashes);
+    S.flashes = clone(flashData.flashes);
+    S.flashId = Object.keys(S.flashes)[0] || "";
     const data = await (await api("/api/looks")).json();
     S.saved = withDefaults(clone(data.looks));
     S.work = withDefaults(clone(data.looks));

@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import type { DevelopStatus } from "@/lib/develop/jobs";
-import { filterLabel, stockLabel, untilLabel } from "@/lib/develop/labels";
-import { MAX_FRAMES, MAX_NEGATIVE_BYTES, readShot, SHOT_HEAD_BYTES, type ShotInfo } from "@/lib/develop/shot";
+import { gearLabels, stockLabel, untilLabel } from "@/lib/develop/labels";
+import { MAX_FRAMES, MAX_NEGATIVE_BYTES, multiExposureFrames, readShot, SHOT_HEAD_BYTES, type ShotInfo } from "@/lib/develop/shot";
 import { longDate } from "@/lib/format";
 import { makeT, plural, type Locale } from "@/lib/i18n";
 import { buttonClass, Icon, ProgressBar } from "../ui";
@@ -155,6 +155,9 @@ export function DevelopFilm({ locale, initialJobs }: { locale: Locale; initialJo
       return acc;
     }, {}),
   );
+  // Negatives the developer will print together: double (multiple) exposures, by "rollId|exposure"
+  const multi = multiExposureFrames(negatives.map((n) => n.shot));
+  const exposuresOf = (shot: ShotInfo) => multi.get(`${shot.rollId}|${shot.exposure}`) ?? 1;
 
   return (
     <div className="flex flex-col gap-10">
@@ -215,7 +218,11 @@ export function DevelopFilm({ locale, initialJobs }: { locale: Locale; initialJo
                         {stockLabel(t, n.shot.stock, n.shot.look)}
                       </span>
                     </div>
-                    {n.shot.filter && <div className="type-caption text-fg-secondary">{filterLabel(t, n.shot.filter)}</div>}
+                    {(n.shot.filter || n.shot.flash || exposuresOf(n.shot) > 1) && (
+                      <div className="type-caption text-fg-secondary">
+                        {gearLabels(t, { ...n.shot, exposures: exposuresOf(n.shot) }).join(" · ")}
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={() => remove(n.id)}

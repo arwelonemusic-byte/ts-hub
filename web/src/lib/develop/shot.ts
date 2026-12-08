@@ -3,6 +3,9 @@
  * JPEG as a COM segment, "look=portra;stock=koket_portret_400;exposure=12;roll=36;taken=2026-12-04T14:05:33Z;
  * neg=c41;base=EBA569". `neg` + `base` mark a negative (c41 colour, bw black and white) and how to invert it.
  * A lens filter adds "filter=red;ft=880:80:10" (already baked into the negative by the camera; shown only).
+ * A frame lit by the camera's flash adds "flash=fe15u" (the flash's id; its light is in the frame already).
+ * "rollid=<id>" names the roll; "hold=1" says the film wasn't wound on after the shot, so the next one exposed the same
+ * frame: the developer prints frames of one roll and number as one picture when all but the last say hold.
  * No Node imports: the page reads the files in the browser with the same code before uploading them.
  */
 
@@ -22,6 +25,12 @@ export interface ShotInfo {
   base: string;
   /** Lens filter id (red, yellow, green), "" without one. */
   filter: string;
+  /** Id of the flash that fired for the frame (fe15u), "" without one. */
+  flash: string;
+  /** The roll this frame is on, "" when the negative doesn't say. */
+  rollId: string;
+  /** The film wasn't wound on after this shot: the next exposure went on the same frame (a double exposure). */
+  hold: boolean;
 }
 
 /** Why a file can't be developed. */
@@ -72,7 +81,24 @@ export function readShot(bytes: Uint8Array): ShotInfo | ShotRefusal {
     negative: v.neg,
     base: v.base.toUpperCase(),
     filter: v.filter ?? "",
+    flash: v.flash ?? "",
+    rollId: v.rollid ?? "",
+    hold: v.hold === "1",
   };
+}
+
+/** The negatives that the developer will print as one double exposure, by "rollId|exposure": frames of one roll and
+ *  number of which at least one was held (develop.frame_groups decides exactly; this is for the contact sheet). */
+export function multiExposureFrames(shots: ShotInfo[]): Map<string, number> {
+  const count = new Map<string, number>();
+  const held = new Set<string>();
+  for (const s of shots) {
+    if (!s.rollId || !s.exposure) continue;
+    const key = `${s.rollId}|${s.exposure}`;
+    count.set(key, (count.get(key) ?? 0) + 1);
+    if (s.hold) held.add(key);
+  }
+  return new Map([...count].filter(([key, n]) => n > 1 && held.has(key)));
 }
 
 /** Bytes read from the start of each file for `readShot`. */

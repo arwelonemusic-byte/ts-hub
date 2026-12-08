@@ -5,7 +5,7 @@ Looks: the ids in looks.json (portra, gold, trix, none = grain only, plus any ma
 develop.py calls `develop()` on a positive it has just inverted from a negative.
 Deps: numpy, pillow, opencv-python-headless (blur, HSV), scipy (the tone curve) — see requirements.txt.
 """
-import json, os, sys, zlib
+import json, math, os, sys, zlib
 import numpy as np
 import cv2
 from PIL import Image
@@ -19,6 +19,13 @@ NO_LENS = "none"
 EDGE_BLUR_FIELDS = ["amount", "radius", "smoothness"]
 EDGE_BLUR_SPACING = 1.5  # px between the samples along the longest smear (bilinear, so no visible steps)
 EDGE_BLUR_MAX_TAPS = 32  # samples along a smear at most
+# The camera's flashes by the id the shot info names ("flash=fe15u"), each the same for every stock: the dust in the
+# air its light catches ("dust"). A frame the flash lit has the flash's light in it already (a real light in the game);
+# the dust is the hub's. A flash not in flash.json adds nothing.
+FLASH_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flash.json")
+DUST_FIELDS = ["count", "variation", "blob_share", "blob_size", "blob_light", "blob_edge", "blob_rim", "speck_size",
+               "speck_light"]
+DEFAULT_FLASH_COLOR = [1.0, 0.97, 0.92]  # as the game's flash light (TS_FlashLight.et)
 
 # A look's fields in the order looks.json keeps them (title and notes are for the Film Builder only).
 LOOK_FIELDS = ["title", "notes", "mono", "curve", "wb", "sat", "mono_mix", "green_sat", "green_shift", "sky_sat",
@@ -67,6 +74,29 @@ def dump_lenses(lenses):
 
 
 LENSES = load_lenses()
+
+
+def load_flashes(path=FLASH_FILE):
+    """The flashes by id (flash.json): {"fe15u": {"title": ..., "color": [r, g, b], "dust": {DUST_FIELDS}}}."""
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def dump_flashes(flashes):
+    """flash.json text: one flash per block, its title and colour, then dust with one field per line in DUST_FIELDS
+    order."""
+    blocks = []
+    for flash_id, flash in flashes.items():
+        dust = flash["dust"]
+        body = ",\n".join(f"      {json.dumps(f)}: {json.dumps(dust[f])}" for f in DUST_FIELDS)
+        blocks.append(f"  {json.dumps(flash_id)}: {{\n"
+                      + f'    "title": {json.dumps(flash.get("title", ""), ensure_ascii=False)},\n'
+                      + f'    "color": {json.dumps(flash.get("color", DEFAULT_FLASH_COLOR))},\n'
+                      + f'    "dust": {{\n{body}\n    }}\n  }}')
+    return "{\n" + ",\n".join(blocks) + "\n}\n"
+
+
+FLASHES = load_flashes()
 
 
 def srgb_to_lin(x):
@@ -175,6 +205,110 @@ def edge_blur(lin, blur):
     return acc / np.float32(taps)
 
 
+def hash32(x):
+    """A 32-bit integer hash (Chris Wellons' lowbias32): the dust's random numbers. The Film Builder's hash32 is the
+    same, so its live preview places the same dust as the developer."""
+    x &= 0xFFFFFFFF
+    x ^= x >> 16
+    x = (x * 0x7FEB352D) & 0xFFFFFFFF
+    x ^= x >> 15
+    x = (x * 0x846CA68B) & 0xFFFFFFFF
+    x ^= x >> 16
+    return x
+
+
+DUST_SALT = 0xD0571E55  # keeps the dust's numbers apart from anything else seeded by the negative
+MAX_DUST = 2000         # particles in one frame at most
+
+
+def dust_particles(shape, dust, seed):
+    """The dust a flash lit in one frame, as (blob, x, y, size, light) in px of a frame this shape (y from the top):
+    blob True = an out-of-focus blob (size = its radius), False = a sharp speck (size = its Gaussian sigma); light =
+    linear light added at its middle. Random, but the same for the same negative (seed): how dusty the air was (count,
+    times a log-normal spread per frame: some frames clean, some thick with it), then each particle's place (anywhere
+    in the frame), kind (blob_share of them are blobs), size (blob_size: radius range as a share of the frame's short
+    side, log-uniform; speck_size: sigma range in px at 1500 px long side) and light (blob_light / speck_light at most;
+    specks mostly faint, a few bright).
+    The numbers are hash32 of the seed and a running index: the count takes indices 0-2, particle i takes 3 + 5i ..
+    7 + 5i whatever the settings, so a change of count only adds or drops particles at the end, and a change of
+    blob_share turns some into the other kind in place. Plain double arithmetic, step for step as the Film Builder's
+    dustParticles."""
+    hgt, wid = shape
+    short = min(hgt, wid)
+    scale = max(hgt, wid) / 1500.0
+    base = hash32(seed ^ DUST_SALT)
+
+    def u(n):
+        return (hash32(base ^ n) + 0.5) / 4294967296.0
+
+    spread = float(dust.get("variation", 0))
+    z = math.sqrt(-2.0 * math.log(u(0))) * math.cos(2.0 * math.pi * u(1))
+    mean = float(dust.get("count", 0)) * math.exp(spread * z - spread * spread / 2.0)
+    n = min(int(max(mean, 0.0) + u(2)), MAX_DUST)
+    blob_lo, blob_hi = (max(float(v), 1e-6) for v in dust.get("blob_size", [0.01, 0.05]))
+    speck_lo, speck_hi = (float(v) for v in dust.get("speck_size", [0.6, 1.4]))
+    share = float(dust.get("blob_share", 0))
+    blob_light = float(dust.get("blob_light", 0))
+    speck_light = float(dust.get("speck_light", 0))
+    out = []
+    for i in range(n):
+        k = 3 + 5 * i
+        ux, uy, kind, size, light = u(k), u(k + 1), u(k + 2), u(k + 3), u(k + 4)
+        if kind < share:
+            radius = math.exp(math.log(blob_lo) + size * (math.log(blob_hi) - math.log(blob_lo))) * short
+            out.append((True, ux * wid, uy * hgt, radius, blob_light * (0.35 + 0.65 * light)))
+        else:
+            sigma = (speck_lo + size * (speck_hi - speck_lo)) * scale
+            out.append((False, ux * wid, uy * hgt, sigma, speck_light * (0.1 + 0.9 * light * light)))
+    return out
+
+
+def dust_spots(particles, dust, shape):
+    """What drawing each particle takes, as (blob, x, y, size, light, edge, x0, x1, y0, y1): a speck's sigma is at least
+    half a pixel, a blob's edge is blob_edge × its radius (at least a pixel), and x0..x1 / y0..y1 (end excluded) the
+    pixels it reaches (a blob to its edge's end, a speck to 4 sigma). The Film Builder's dustSpots is the same."""
+    hgt, wid = shape
+    edge_share = float(dust.get("blob_edge", 0.2))
+    out = []
+    for blob, x, y, size, light in particles:
+        if blob:
+            edge = max(edge_share * size, 1.0)
+            reach = size + edge
+        else:
+            edge = 0.0
+            size = max(size, 0.5)
+            reach = 4 * size
+        x0, x1 = max(int(x - reach), 0), min(math.ceil(x + reach), wid)
+        y0, y1 = max(int(y - reach), 0), min(math.ceil(y + reach), hgt)
+        if x0 < x1 and y0 < y1:
+            out.append((blob, x, y, size, light, edge, x0, x1, y0, y1))
+    return out
+
+
+def add_dust(lin, particles, dust, color):
+    """The particles' light added to the linear image, in the flash's colour, in float32 (as the Film Builder's DUST
+    GLSL). A blob is a translucent disc, its edge softened with a smoothstep over its edge width, brighter towards the
+    rim by blob_rim (a defocused point through a real lens isn't evenly lit); a speck is a small Gaussian dot."""
+    hgt, wid = lin.shape[:2]
+    acc = np.zeros((hgt, wid), np.float32)
+    rim = np.float32(dust.get("blob_rim", 0))
+    for blob, x, y, size, light, edge, x0, x1, y0, y1 in dust_spots(particles, dust, (hgt, wid)):
+        dx = (np.arange(x0, x1, dtype=np.float32) + np.float32(0.5)) - np.float32(x)
+        dy = (np.arange(y0, y1, dtype=np.float32) + np.float32(0.5)) - np.float32(y)
+        d = np.sqrt(dx[None, :] * dx[None, :] + dy[:, None] * dy[:, None])
+        size = np.float32(size)
+        if blob:
+            edge = np.maximum(np.float32(dust.get("blob_edge", 0.2)) * size, np.float32(1))
+            t = np.clip((d - (size - edge / np.float32(2))) / edge, 0, 1)
+            inside = 1 - t * t * (3 - 2 * t)
+            r = np.clip((d / size - np.float32(0.5)) / np.float32(0.5), 0, 1)
+            spot = inside * (1 + rim * r * r * (3 - 2 * r))
+        else:
+            spot = np.exp(-(d * d) / (np.float32(2) * size * size))
+        acc[y0:y1, x0:x1] += np.float32(light) * spot
+    return lin + acc[..., None] * np.array(color, np.float32)
+
+
 def process(path_in, path_out, look_name, seed=None):
     img = np.asarray(Image.open(path_in).convert("RGB"), dtype=np.float32) / 255.0
     if seed is None:
@@ -184,19 +318,64 @@ def process(path_in, path_out, look_name, seed=None):
     out.save(path_out, quality=92, subsampling=0)
 
 
-def develop(img, look, seed, edge=None):
+def develop(img, look, seed, edge=None, flash=None):
     """An RGB float32 image (0..1, sRGB) in a look (its id in LOOKS, or the look itself), as uint8 RGB. edge: the lens'
-    edge blur to add first (lens.json "edge_blur"), or None for a photo whose edges the camera already blurred."""
-    if isinstance(look, str):
-        look = LOOKS[look]
-    hgt, wid = img.shape[:2]
-    scale = max(hgt, wid) / 1500.0  # parameters are tuned for ~1500 px long side
+    edge blur to add first (lens.json "edge_blur"), or None for a photo whose edges the camera already blurred. flash:
+    the flash that lit the frame (a flash.json entry: its dust and colour), or None."""
+    return print_light(exposure_light(img, seed, edge, flash), look, seed)
 
+
+def exposure_light(img, seed, edge=None, flash=None):
+    """One exposure's light on the film, in linear light: the positive (RGB float32 0..1, sRGB), the dust its flash
+    lit and its lens' soft edges. A double exposure sums these, one per exposure (combine_exposures)."""
+    hgt, wid = img.shape[:2]
     lin = srgb_to_lin(img)
+
+    # 0-. the dust in the air the flash lit: light in front of the lens, so the lens and the film treat it as the scene
+    if flash and flash.get("dust"):
+        dust = flash["dust"]
+        lin = add_dust(lin, dust_particles((hgt, wid), dust, seed), dust, flash.get("color", DEFAULT_FLASH_COLOR))
 
     # 0. the lens' soft edges, the same for every stock (lens.json): the optics, before anything the film does
     if edge:
         lin = edge_blur(lin, edge)
+    return lin
+
+
+SHOULDER_KNEE = np.float32(0.8)  # combine_exposures: summed light above this is compressed towards 1
+
+
+def combine_exposures(lights):
+    """Several exposures on one frame (a double exposure), as one frame's light: each exposure's light (exposure_light)
+    turned and scaled onto the first's frame, then added up. The film adds light: where either exposure was bright the
+    frame is bright, and the dark of one shows the other. The sum can pass white, so above SHOULDER_KNEE it is
+    compressed towards 1 (a film's shoulder, smooth and with the same slope at the knee) instead of clipping.
+    A frame of the other orientation was taken with the camera turned: a portrait exposure on a landscape frame is
+    turned a quarter clockwise (the camera turned anticlockwise, as seen by the photographer), a landscape one on a
+    portrait frame anticlockwise. Exposures of another size are resized to the first's."""
+    first = lights[0]
+    hgt, wid = first.shape[:2]
+    total = first.astype(np.float32).copy()
+    for lin in lights[1:]:
+        if (lin.shape[0] > lin.shape[1]) != (hgt > wid):
+            lin = np.rot90(lin, k=-1 if wid > hgt else 1)
+        if lin.shape[:2] != (hgt, wid):
+            shrink = lin.shape[0] * lin.shape[1] > hgt * wid
+            lin = cv2.resize(np.ascontiguousarray(lin), (wid, hgt),
+                             interpolation=cv2.INTER_AREA if shrink else cv2.INTER_LINEAR)
+        total += lin
+    span = np.float32(1) - SHOULDER_KNEE
+    over = np.maximum(total - SHOULDER_KNEE, 0)
+    return np.where(total > SHOULDER_KNEE, SHOULDER_KNEE + span * (1 - np.exp(-over / span)), total).astype(np.float32)
+
+
+def print_light(lin, look, seed):
+    """A frame's light (linear, exposure_light / combine_exposures) through a look (its id in LOOKS, or the look
+    itself): the stock's softness, diffusion, vignette, halation, colour, curve and grain. uint8 RGB."""
+    if isinstance(look, str):
+        look = LOOKS[look]
+    hgt, wid = lin.shape[:2]
+    scale = max(hgt, wid) / 1500.0  # parameters are tuned for ~1500 px long side
 
     # 1. lens/film softness (game renders are razor sharp and aliased)
     if look["soft"] > 0:

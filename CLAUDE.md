@@ -378,6 +378,56 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   gets T/luma(T) in linear light (a red filter on colour film = a red photo). The hub only DISPLAYS it: `develop.py`
   copies `filter` into the manifest, the print's film line reads «KOKET Пан 400 · красный светофильтр»
   (`filterLabel`, `koket.filter.<id>`), the contact sheet shows it under the stock chip.
+  **Flash** (2026-12-07): the camera's flash (a hot-shoe attachment, one model so far) is a real light in the game, so
+  its light is in the negative already. A frame it fired for carries `flash=<id>` (`fe15u`; no key = no flash). The
+  hub shows it: `shot.ts` reads `flash`, `develop.py` copies it into the manifest, and `gearLabels` adds «со
+  вспышкой» (`koket.flash`, one label for every flash id) after the filter on the print's film line and the contact
+  sheet's caption. The Film Builder labels such samples "colour + flash".
+  **Flash dust** (2026-12-07/08, user idea): a flash frame gets random dust in the air its light caught. It is the
+  hub's, keyed by flash id in `flash.json` beside lens.json (`{"fe15u": {"title", "color", "dust": {...}}}`,
+  filmlook `load_flashes/dump_flashes/FLASHES`, `develop.flash_for`): none without the key, for an unknown flash, or
+  with `lens=none` (the open mount spreads dust over the whole frame). Deliberately simple (user: no depth-of-field
+  physics, "a simple random collection of dust particles"; then "decrease a chance of getting blobs and make them
+  more transparent": blob_share 0.35 → 0.15, blob_light 0.05 → 0.03). filmlook step 0-, in linear light before the
+  lens' edge blur, so the lens, film and grain treat it as part of the scene. `dust_particles` draws `count` × a
+  per-frame log-normal spread (`variation`) of particles (count = floor(mean + u), at most `MAX_DUST` 2000). The
+  random numbers are `hash32` (lowbias32) of the negative's seed (`develop.seed_of`, salted with `DUST_SALT`) and a
+  running index: indices 0-2 for the count, 3 + 5i .. 7 + 5i for particle i whatever the settings (a count change
+  only adds or drops particles at the end). Plain double arithmetic, NOT numpy's RNG, so the Film Builder computes
+  the same particles in JS. `blob_share` of them are out-of-focus blobs (radius log-uniform in `blob_size` × the
+  short side, light up to `blob_light`, edge softened over `blob_edge` × radius, brighter towards the rim by
+  `blob_rim`); the rest are sharp Gaussian specks (`speck_size` sigma in px at 1500 px, light up to `speck_light`,
+  mostly faint). `dust_spots` gives each one's size, edge and pixel box; `add_dust` adds them in float32 in the
+  flash's `color`. Additive light, so it shows on dark areas and fades into bright ones.
+  **Film Builder Flash panel** (2026-12-08): under the Lens panel, the flash of the sample (else the first in
+  flash.json), its 11 dust fields as sliders (no undo steps, "As saved" / double-click like the lens; Save writes
+  flash.json when changed, `PUT /api/flash`, `check_flashes` ranges). "Try on negatives without the key" shows the
+  shown flash's dust on samples with no flash key (older flash shots), preview + Exact print only (`try_flash` in
+  `/api/render`), never with lens=none. The line above the sliders says whether and why the sample gets dust and its
+  particle / blob count. The page places the dust itself: `describe()` sends each sample's `seed`, `dustParticles` /
+  `dustSpots` in builder.js mirror filmlook (682 particles over 6 seeds: same kinds, counts and boxes, values to
+  1e-14), and `FRAG_DUST` draws them (two RGBA32F texels per spot: x, y, ±size, light / pixel box; every pixel loops
+  over the spots, ~2-3 ms for 150 particles at 904×1355). Parity with the developer, grain off: 0.033 levels mean /
+  1 max, also with 150 particles at full light.
+  **Double exposure** (2026-12-08, user request): in the game, Ctrl (gamepad LB) held at the shutter leaves the film
+  where it is, so the next shot goes on the same frame. Every shot on film carries `rollid=<id>` (the roll, made by
+  the game's server) and a held one `hold=1`. Each negative is still its own file; `develop.py` prints a frame's
+  negatives as one picture: `frame_groups` groups by (rollid, exposure), sorted by taken, and a run ends at the
+  first frame without `hold` (two of one number WITHOUT the mark are a slip of the count, e.g. a lost shutter
+  message: printed apart; a held frame whose partner isn't uploaded prints alone). `develop_frame`: each exposure's
+  light separately (`filmlook.exposure_light`: its own base, flash dust and lens edges), `filmlook.combine_exposures`
+  (a portrait exposure on a landscape frame is turned a quarter clockwise, a landscape one on a portrait frame
+  anticlockwise; another size is resized to the first's; the light is ADDED: bright wins, the dark of one shows the
+  other; above 0.8 the sum is compressed towards 1 with a smooth shoulder instead of clipping), then
+  `filmlook.print_light` once in the first's look and grain seed. `develop()` = `print_light(exposure_light(…))`, so
+  single prints stayed byte-identical (checked). No averaging: two normal exposures are a stop over, and the player
+  dials EV −1 per shot (user's choice). The manifest's photo has `exposures` (n) and `sources` (the names) for a
+  group; the shot info's first frame names the print. Labels: `gearLabels` puts «двойная экспозиция» (`koket.double`,
+  ×3+ `koket.multi`) first on the film line; the contact sheet shows it on every negative of such a frame
+  (`multiExposureFrames` in shot.ts, the same rule loosely: a frame with a held one among several). The Film Builder
+  shows each exposure alone ("· held" on held samples); no combined preview. Tested 2026-12-08 on 11 rewritten
+  negatives: game-made held + plain pair of different crops, two real demo pairs, a landscape + portrait, a slip,
+  another roll's held frame of the same number → 7 prints, as intended.
   **Lens edge blur** (2026-12-05): the lens' soft edges are the HUB's, not the game's, and not a look's: `lens.json`
   beside looks.json, keyed by the shot info's lens id (`{"helios44": {"title", "edge_blur": {amount, radius,
   smoothness}}}`, filmlook `load_lenses/dump_lenses/LENSES`), each lens the same for every stock, edited in the Film

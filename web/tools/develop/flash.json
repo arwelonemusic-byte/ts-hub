@@ -1,0 +1,17 @@
+{
+  "fe15u": {
+    "title": "Photo Flash (ФЭ-15У)",
+    "color": [1, 0.97, 0.92],
+    "dust": {
+      "count": 35,
+      "variation": 0.6,
+      "blob_share": 0.15,
+      "blob_size": [0.012, 0.07],
+      "blob_light": 0.03,
+      "blob_edge": 0.2,
+      "blob_rim": 0.6,
+      "speck_size": [0.6, 1.4],
+      "speck_light": 0.8
+    }
+  }
+}
