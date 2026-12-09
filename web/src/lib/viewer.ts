@@ -103,6 +103,8 @@ async function devViewer(): Promise<Viewer | null> {
 /**
  * Roles as Discord has them now, checked with the bot at most every 10 minutes per member (the login cookie
  * holds them as of login; the Training Portal refreshes its copy the same way). Falls back to the login's.
+ * A login cookie issued after the cached check skips the wait: the Training Portal re-issues it when a test
+ * gives the player a role, so a refresh of the Hub then shows the new role (and opens its slots) at once.
  */
 const ROLES_TTL_MS = 10 * 60_000;
 interface Membership {
@@ -112,9 +114,20 @@ interface Membership {
 }
 const roleCache = ((globalThis as unknown as { __tsHubRoles?: Map<string, { at: number } & Membership> }).__tsHubRoles ??= new Map());
 
-async function currentRoles(userId: string, atLogin: string[]): Promise<Membership> {
+/**
+ * Whether roles checked at `checkedAt` (ms) still stand for a cookie issued at `issuedAt` (JWT seconds).
+ * `iat` is cut to the second, so the cookie counts as issued at the end of its second: a check made in that
+ * same second is redone once, never on every request (the next check is later than the cookie).
+ */
+export function rolesCacheFresh(checkedAt: number, now: number, issuedAt?: number): boolean {
+  if (now - checkedAt >= ROLES_TTL_MS) return false;
+  if (issuedAt !== undefined && (issuedAt + 1) * 1000 > checkedAt) return false;
+  return true;
+}
+
+async function currentRoles(userId: string, atLogin: string[], issuedAt?: number): Promise<Membership> {
   const hit = roleCache.get(userId);
-  if (hit && Date.now() - hit.at < ROLES_TTL_MS) return hit;
+  if (hit && rolesCacheFresh(hit.at, Date.now(), issuedAt)) return hit;
   const member = await fetchGuildMemberByBot(userId);
   // Left the server: no roles. Discord not answering: the login's roles, asked again next time.
   const inGuild = member !== "NOT_IN_GUILD";
@@ -127,7 +140,7 @@ async function currentRoles(userId: string, atLogin: string[]): Promise<Membersh
 export async function getViewer(): Promise<Viewer | null> {
   const session = await getSession();
   if (session) {
-    const { roles, roleIds, inGuild } = await currentRoles(session.userId, session.roles);
+    const { roles, roleIds, inGuild } = await currentRoles(session.userId, session.roles, session.issuedAt);
     const isAdmin = ADMIN_IDS.includes(session.userId) || matchesAnyRole(roles, ADMIN_ROLES);
     const isEventAdmin = isAdmin || EVENT_ADMIN_IDS.includes(session.userId) || matchesAnyRole(roles, EVENT_ADMIN_ROLES);
     return {

@@ -61,6 +61,12 @@ export interface SessionPayload {
   roles: string[];
 }
 
+/** A verified session plus the token's standard claims (not part of the payload we sign). */
+export interface Session extends SessionPayload {
+  /** When the cookie was issued (JWT `iat`, seconds), by either app; the portal re-issues it when roles change. */
+  issuedAt?: number;
+}
+
 const secret = () => new TextEncoder().encode(process.env.TS_AUTH_SECRET);
 
 export async function createSessionToken(payload: SessionPayload): Promise<string> {
@@ -71,13 +77,13 @@ export async function createSessionToken(payload: SessionPayload): Promise<strin
     .sign(secret());
 }
 
-export async function getSession(): Promise<SessionPayload | null> {
+export async function getSession(): Promise<Session | null> {
   if (!process.env.TS_AUTH_SECRET) return null;
   const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, secret());
-    return payload as unknown as SessionPayload;
+    return { ...(payload as unknown as SessionPayload), issuedAt: payload.iat };
   } catch {
     return null;
   }
