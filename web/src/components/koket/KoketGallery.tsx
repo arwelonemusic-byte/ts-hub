@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { untilLabel } from "@/lib/develop/labels";
 import { time } from "@/lib/format";
 import { makeT, plural, type Locale } from "@/lib/i18n";
 import type { GamePhoto } from "@/lib/types";
 import { PhotoLightbox } from "../event/photos/PhotoLightbox";
 import { PhotoPrint } from "../event/photos/PhotoPrint";
+import { framedZip, saveFile } from "../event/photos/printFile";
 import { buttonClass } from "../ui";
 
 /** The picture's short side in the grid (px). */
@@ -23,24 +24,52 @@ function tiltOf(id: string): number {
 
 /**
  * A developed film as a grid of prints with their frame, stock and time; a print opens the hub's photo lightbox
- * (tilt, flip to the back, «Скачать» in its white border). «Скачать всё» is the plain prints as one zip.
+ * (tilt, flip to the back, «Скачать» in its white border). «Скачать всё» is every print, framed the same way, as one zip.
  */
 export function KoketGallery({
   token,
   photos,
+  createdAt,
+  zipNames,
   expiresAt,
   refused,
   locale,
 }: {
   token: string;
   photos: GamePhoto[];
+  /** When the film was developed: the zip's files carry it. */
+  createdAt: string;
+  /** The zip's name and its prints' names, in the order of `photos` (galleryZipNames). */
+  zipNames: { archive: string; prints: string[] };
   expiresAt: string;
   refused: string[];
   locale: Locale;
 }) {
   const t = makeT(locale);
   const [open, setOpen] = useState<number | null>(null);
+  /** «Скачать всё» at work: the print being made (1-based) and how many. */
+  const [zipping, setZipping] = useState<{ n: number; total: number } | null>(null);
   const mission = t("koket.gallery.mission");
+  const zipHref = `/koket/${token}/zip`;
+
+  // «Скачать всё»: the prints in their white border, framed and zipped here like «Скачать» in the lightbox.
+  // Without a canvas (or if it fails) the link goes on to the server's zip of the bare prints.
+  const downloadAll = async (e: ReactMouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    if (zipping) return;
+    setZipping({ n: 1, total: photos.length });
+    try {
+      const prints = photos.map((p, i) => ({ src: p.src, name: zipNames.prints[i] }));
+      const zip = await framedZip(prints, new Date(createdAt), (done, total) => setZipping({ n: Math.min(done + 1, total), total }));
+      saveFile(zip, zipNames.archive);
+    } catch {
+      const a = document.createElement("a");
+      a.href = zipHref;
+      a.click();
+    } finally {
+      setZipping(null);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-8">
@@ -56,8 +85,8 @@ export function KoketGallery({
             {t("koket.gallery.more")}
           </Link>
           {photos.length > 0 && (
-            <a href={`/koket/${token}/zip`} className={buttonClass("outline", "m")}>
-              {t("koket.gallery.zip")}
+            <a href={zipHref} onClick={downloadAll} aria-busy={zipping !== null} className={buttonClass("outline", "m")}>
+              {zipping ? t("koket.gallery.zipping", { n: zipping.n, total: zipping.total }) : t("koket.gallery.zip")}
             </a>
           )}
         </div>

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { KoketGallery } from "@/components/koket/KoketGallery";
 import { KoketHeader } from "@/components/koket/KoketHeader";
-import { getGallery } from "@/lib/develop/jobs";
+import { galleryZipNames, getGallery } from "@/lib/develop/jobs";
 import { gearLabels, stockLabel } from "@/lib/develop/labels";
 import { getT } from "@/lib/i18n-server";
 import type { GamePhoto } from "@/lib/types";
@@ -38,7 +38,15 @@ export default async function KoketGalleryPage({ params }: PageProps<"/koket/[to
     <main className="flex flex-col items-center px-4 pb-24 pt-10 md:px-8">
       <div className="flex w-full max-w-[1056px] flex-col gap-10">
         <KoketHeader name={viewer.name} />
-        <KoketGallery token={token} photos={photos} expiresAt={gallery.expiresAt} refused={gallery.refused.map((r) => r.name)} locale={locale} />
+        <KoketGallery
+          token={token}
+          photos={photos}
+          createdAt={gallery.createdAt}
+          zipNames={galleryZipNames(gallery)}
+          expiresAt={gallery.expiresAt}
+          refused={gallery.refused.map((r) => r.name)}
+          locale={locale}
+        />
       </div>
     </main>
   );

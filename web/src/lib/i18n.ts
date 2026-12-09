@@ -541,6 +541,7 @@ const RU: Dict = {
   "koket.gallery.title": "Ваши фотографии",
   "koket.gallery.until": "Хранятся до {until} · ссылка только для вас",
   "koket.gallery.zip": "Скачать всё · ZIP",
+  "koket.gallery.zipping": "Печатаю {n} из {total}…",
   "koket.gallery.more": "Проявить ещё",
   "koket.gallery.refused": "Не проявились: {names}",
   "koket.gallery.open": "Открыть фото {n} из {total}",

@@ -93,6 +93,14 @@ export interface Gallery {
   refused: { name: string; reason: string }[];
 }
 
+/** «Скачать всё»'s file names: the archive and each print in it (the page builds it framed, the zip route bare). */
+export function galleryZipNames(gallery: Gallery): { archive: string; prints: string[] } {
+  return {
+    archive: `KOKET_${gallery.createdAt.slice(0, 10)}.zip`,
+    prints: gallery.photos.map((p, i) => `KOKET_${String(i + 1).padStart(2, "0")}${p.stock ? `_${p.stock}` : ""}.jpg`),
+  };
+}
+
 type Live = { job: JobFile; done: number };
 type Store = { live: Map<string, Live>; queue: string[]; running: string | null; lastSweep: number };
 const g = globalThis as unknown as { __tsHubDevelop?: Store };

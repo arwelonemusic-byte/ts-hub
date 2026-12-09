@@ -338,7 +338,10 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   gallery survives a restart (a queued one reads as «interrupted»). The gallery `/koket/<token>` is its owner's only
   (others get a 404) and is deleted 24 hours after developing (user decision): expired at once on the next access, and
   swept every 10 minutes. Prints reuse the event photo components (PhotoPrint's back shows the film and frame via
-  `GamePhoto.film/frame/roll`); «Скачать всё» streams a stored zip (`lib/mods/zip.ts`). Files are served by
+  `GamePhoto.film/frame/roll`). «Скачать всё» (2026-12-09) frames every print in its white border in the browser, as
+  the lightbox's «Скачать» does (`printFile.framedZip`, one canvas at a time, «Печатаю n из N…» on the button), and
+  zips them there (`lib/zipBlob.ts`, stored); names from `jobs.galleryZipNames`. Without a canvas the link goes on to
+  `/koket/<token>/zip`, the bare prints streamed as a stored zip (`lib/mods/zip.ts`). Files are served by
   `/koket/<token>/files/…` (private cache), never `/uploads` (Caddy serves that to anyone, cached for good).
   Box setup: deploy/README.md step 6 (venv + `HUB_DEVELOP_DIR` / `HUB_DEVELOP_PYTHON`). Dev: Python with numpy,
   pillow, opencv-python-headless and scipy on the PATH.

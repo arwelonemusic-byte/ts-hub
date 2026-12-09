@@ -1,3 +1,4 @@
+import { zipBlob, type ZipFile } from "@/lib/zipBlob";
 import { printSize } from "./PhotoPrint";
 
 /** The print's paper: the same white as `--paper` in PhotoPrint.module.css (keep the two together). */
@@ -53,6 +54,23 @@ export async function framedPhoto(src: string): Promise<Blob> {
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("toBlob failed"))), "image/jpeg", JPEG_QUALITY),
   );
+}
+
+/**
+ * Several photos as prints (framedPhoto) in one zip, for «Скачать всё». One at a time, so only one full-size canvas
+ * exists at once; `onProgress(done, total)` after each.
+ */
+export async function framedZip(
+  photos: { src: string; name: string }[],
+  mtime: Date,
+  onProgress?: (done: number, total: number) => void,
+): Promise<Blob> {
+  const files: ZipFile[] = [];
+  for (const p of photos) {
+    files.push({ name: p.name, data: await framedPhoto(p.src), mtime });
+    onProgress?.(files.length, photos.length);
+  }
+  return zipBlob(files);
 }
 
 /** Hands a file to the browser's download. */
