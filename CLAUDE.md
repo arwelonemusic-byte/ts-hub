@@ -431,6 +431,16 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   shows each exposure alone ("· held" on held samples); no combined preview. Tested 2026-12-08 on 11 rewritten
   negatives: game-made held + plain pair of different crops, two real demo pairs, a landscape + portrait, a slip,
   another roll's held frame of the same number → 7 prints, as intended.
+  **Hardening** (2026-12-10, from the KOKET Darkroom security audit; same files there): shot info is easy to forge, so
+  `develop.py` must survive any JPEG with a KOKET comment. `decode` opens JPEG only (`formats=["JPEG"]`) and refuses
+  a picture over `MAX_PIXELS` 40 Mpx from its header before decoding (`Refused("tooLarge")`, «слишком большой кадр»,
+  `koket.refused.tooLarge`; a 13300 px square JPEG is 2.6 MB on disk and cost ~560 MB to decode; the largest real
+  negative, an 8K screen's crop, is ~23 Mpx). `main` adds a frame's exposures up ONE AT A TIME
+  (`filmlook.add_exposure` + `film_shoulder`, which `combine_exposures` now calls too): 72 forged `hold=1` copies used
+  to hold ~4 GB at once (~55 MB per 2400 px exposure); now memory doesn't grow with the count. Prints byte-identical
+  (17-negative job with 3 doubles and a flash shot). A damaged exposure is refused alone; the frame's others print.
+  `develop_frame` stays for the Film Builder's API. Not done here (the darkroom has them): the Hub's job folders keep
+  their negatives for the 24 hours, and the Hub has no free-disk guard; Discord sign-in limits who can upload.
   **Lens edge blur** (2026-12-05): the lens' soft edges are the HUB's, not the game's, and not a look's: `lens.json`
   beside looks.json, keyed by the shot info's lens id (`{"helios44": {"title", "edge_blur": {amount, radius,
   smoothness}}}`, filmlook `load_lenses/dump_lenses/LENSES`), each lens the same for every stock, edited in the Film

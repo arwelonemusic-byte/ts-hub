@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import filmlook  # noqa: E402
 
 MAX_SIDE = 2400  # a 4K crop is developed at this size: same look, a quarter of the work
+MAX_PIXELS = 40_000_000  # the largest real negative, an 8K screen's crop, is ~23 Mpx (security hardening, 2026-12-10)
 THUMB_SIDE = 640
 KINDS = {"c41", "bw"}
 DEFAULT_LOOK = {"c41": "portra", "bw": "trix"}
@@ -81,8 +82,12 @@ def shot_info(data):
 
 
 def decode(data):
-    """A JPEG's pixels as uint8 RGB, at most MAX_SIDE on the long side (the size every print is developed at)."""
-    img = Image.open(io.BytesIO(data))
+    """A JPEG's pixels as uint8 RGB, at most MAX_SIDE on the long side (the size every print is developed at).
+    Only a JPEG is opened (never another format Pillow would recognise), and only up to MAX_PIXELS: the size is read
+    from the header before any pixel is decoded, so a small file claiming a giant picture is refused at once."""
+    img = Image.open(io.BytesIO(data), formats=["JPEG"])
+    if img.width * img.height > MAX_PIXELS:
+        raise Refused("tooLarge")
     img.load()
     img = img.convert("RGB")
     if max(img.size) > MAX_SIDE:
@@ -200,20 +205,38 @@ def main(job):
             refused.append({"source": name, "reason": "unreadable", "detail": f"{type(e).__name__}: {e}"[:200]})
     done = len(refused)
     for group in frame_groups(frames):
-        members, exposures = [], []
+        # A frame's exposures are developed and added up one at a time (filmlook.add_exposure): only the running sum
+        # stays in memory, however many negatives say they share the frame (security hardening, 2026-12-10: 72 crafted
+        # "hold=1" negatives held ~4 GB at once). Same sums in the same order as develop_frame.
+        members, total, first = [], None, None
         for name, info in group:
             try:
                 with open(os.path.join(src, name), "rb") as f:
                     data = f.read()
                 # a broken negative is refused alone; the frame's other exposures still print
-                exposures.append((data, decode(data), info))
-                members.append((name, info))
+                light = filmlook.exposure_light(positive(decode(data), info), seed_of(data), edge_for(info),
+                                                flash_for(info))
+            except Refused as e:
+                refused.append({"source": name, "reason": str(e)})
+                continue
             except Exception as e:
                 refused.append({"source": name, "reason": "unreadable", "detail": f"{type(e).__name__}: {e}"[:200]})
+                continue
+            if total is None:
+                total, first = light, (seed_of(data), info)
+            else:
+                if len(members) == 1:
+                    total = total.astype(np.float32).copy()
+                filmlook.add_exposure(total, light)
+            members.append((name, info))
+            del data, light
         try:
             if members:
                 infos = [info for _, info in members]
-                rgb = develop_frame(exposures)
+                light = total if len(members) == 1 else filmlook.film_shoulder(total)
+                total = None
+                rgb = filmlook.print_light(light, first[1]["look"], first[0])
+                del light
                 name, info = members[0]
                 stem = os.path.splitext(name)[0]
                 full = save(rgb, os.path.join(out, stem + ".jpg"), 92, 0)

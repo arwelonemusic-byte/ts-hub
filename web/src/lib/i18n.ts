@@ -512,6 +512,7 @@ const RU: Dict = {
   "koket.refused.noInfo": "{name} — позитив без данных плёнки, его проявить нельзя",
   "koket.refused.notNegative": "{name} — не негатив KOKET",
   "koket.refused.tooBig": "{name} — больше 8 МБ",
+  "koket.refused.tooLarge": "{name} — слишком большой кадр для негатива KOKET",
   "koket.refused.duplicate": "{name} — этот кадр уже на листе",
   "koket.refused.tooMany": "{name} — не поместился: за раз проявляется до {max} кадров",
   "koket.refused.unreadable": "{name} — файл повреждён",

@@ -353,17 +353,29 @@ def combine_exposures(lights):
     A frame of the other orientation was taken with the camera turned: a portrait exposure on a landscape frame is
     turned a quarter clockwise (the camera turned anticlockwise, as seen by the photographer), a landscape one on a
     portrait frame anticlockwise. Exposures of another size are resized to the first's."""
-    first = lights[0]
-    hgt, wid = first.shape[:2]
-    total = first.astype(np.float32).copy()
+    total = lights[0].astype(np.float32).copy()
     for lin in lights[1:]:
-        if (lin.shape[0] > lin.shape[1]) != (hgt > wid):
-            lin = np.rot90(lin, k=-1 if wid > hgt else 1)
-        if lin.shape[:2] != (hgt, wid):
-            shrink = lin.shape[0] * lin.shape[1] > hgt * wid
-            lin = cv2.resize(np.ascontiguousarray(lin), (wid, hgt),
-                             interpolation=cv2.INTER_AREA if shrink else cv2.INTER_LINEAR)
-        total += lin
+        add_exposure(total, lin)
+    return film_shoulder(total)
+
+
+def add_exposure(total, lin):
+    """One more exposure's light added onto a frame's running sum (float32, changed in place), turned and resized onto
+    its frame as combine_exposures says. develop.py adds a frame's exposures one at a time this way, so a frame of
+    many exposures never holds them all in memory at once (the same sums, in the same order, as combine_exposures)."""
+    hgt, wid = total.shape[:2]
+    if (lin.shape[0] > lin.shape[1]) != (hgt > wid):
+        lin = np.rot90(lin, k=-1 if wid > hgt else 1)
+    if lin.shape[:2] != (hgt, wid):
+        shrink = lin.shape[0] * lin.shape[1] > hgt * wid
+        lin = cv2.resize(np.ascontiguousarray(lin), (wid, hgt),
+                         interpolation=cv2.INTER_AREA if shrink else cv2.INTER_LINEAR)
+    total += lin
+    return total
+
+
+def film_shoulder(total):
+    """The summed light of several exposures, compressed towards 1 above SHOULDER_KNEE (combine_exposures)."""
     span = np.float32(1) - SHOULDER_KNEE
     over = np.maximum(total - SHOULDER_KNEE, 0)
     return np.where(total > SHOULDER_KNEE, SHOULDER_KNEE + span * (1 - np.exp(-over / span)), total).astype(np.float32)
