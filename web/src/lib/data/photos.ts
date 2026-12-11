@@ -1,18 +1,24 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { storedEventPhotos, syncEventPhotos } from "@/lib/develop/eventPhotos";
 import type { GamePhoto, PastEvent } from "@/lib/types";
 import { UPLOADS_DIR } from "@/lib/uploads";
 
 /**
- * «Фотокарточки»: photos players took during a game with the KOKET camera (Koket Camera addon). The game server keeps each
- * one with the photographer's name ($profile:TS_PhotoUploads); a processing step on the box will grade and grain
- * them and store them under uploads/photos/<game>/. Until that exists there is no real source, so the roll is a
- * DEMO: in dev (or with HUB_PHOTOS_DEMO=1) every played game shows the same test roll from uploads/photos/demo,
- * spread over the game's real times and credited to people who came.
+ * «Фотокарточки»: photos players took during a game with the KOKET camera (Koket Camera addon). The game server keeps
+ * each one with the photographer's name ($profile:TS_PhotoUploads); lib/develop/eventPhotos.ts develops a played
+ * game's photos into uploads/photos/<game>/ and this lists them. A game with none yet shows a DEMO roll in dev (or with
+ * HUB_PHOTOS_DEMO=1): the same test roll from uploads/photos/demo, spread over the game's real times and credited to
+ * people who came.
  */
 export interface PhotoData {
   /** The game's photos in the order they were taken. */
-  listEventPhotos(ev: PastEvent): Promise<GamePhoto[]>;
+  listEventPhotos(ev: PastEvent): Promise<EventPhoto[]>;
+}
+
+/** A game's photo, with what the camera had on it (the page writes it on the print's back) when it's a real one. */
+export interface EventPhoto extends GamePhoto {
+  gear?: { stock: string; look: string; filter?: string; flash?: string; exposures?: number };
 }
 
 const DEMO = process.env.HUB_PHOTOS_DEMO === "1" || process.env.NODE_ENV === "development";
@@ -69,6 +75,21 @@ async function demoRoll(ev: PastEvent): Promise<GamePhoto[]> {
 
 export const photoData: PhotoData = {
   async listEventPhotos(ev) {
-    return DEMO ? demoRoll(ev) : [];
+    // A recorded game looks for photos that arrived late (or not yet developed) in the background.
+    if (ev.replayCodes.length) void syncEventPhotos({ id: ev.id, startedAt: ev.startedAt, endedAt: ev.endedAt });
+    const stored = await storedEventPhotos(ev.id);
+    if (!stored.length) return DEMO ? demoRoll(ev) : [];
+    return stored.map((p) => ({
+      id: `${ev.id}-${p.file}`,
+      src: p.src,
+      thumb: p.thumbSrc,
+      width: p.width,
+      height: p.height,
+      takenAt: p.takenAt,
+      photographer: p.photographer,
+      frame: p.exposure || undefined,
+      roll: p.roll || undefined,
+      gear: { stock: p.stock, look: p.look, filter: p.filter, flash: p.flash, exposures: p.exposures },
+    }));
   },
 };

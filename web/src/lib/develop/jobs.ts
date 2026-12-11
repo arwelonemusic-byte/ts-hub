@@ -317,7 +317,14 @@ async function pump() {
 
 /** develop.py over the job's folder; true when it wrote the manifest. */
 function develop(live: Live): Promise<boolean> {
-  const dir = jobDir(live.job.token);
+  return runDevelop(jobDir(live.job.token), live.job.token, (done) => (live.done = done), RUN_LIMIT_MS);
+}
+
+/**
+ * develop.py over a folder (in/ → out/ + manifest.json), shared with the games' photos (eventPhotos.ts); `onProgress`
+ * gets the frames done so far. True when it wrote the manifest.
+ */
+export function runDevelop(dir: string, label: string, onProgress: (done: number) => void, limitMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (ok: boolean) => {
@@ -327,7 +334,7 @@ function develop(live: Live): Promise<boolean> {
       resolve(ok);
     };
     const child = spawn(PYTHON, ["-I", SCRIPT, dir], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONDONTWRITEBYTECODE: "1" } });
-    const timer = setTimeout(() => child.kill("SIGKILL"), RUN_LIMIT_MS);
+    const timer = setTimeout(() => child.kill("SIGKILL"), limitMs);
     let buffer = "";
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
@@ -337,18 +344,18 @@ function develop(live: Live): Promise<boolean> {
         const line = buffer.slice(0, nl).trim();
         buffer = buffer.slice(nl + 1);
         const m = /^progress (\d+) (\d+)$/.exec(line);
-        if (m) live.done = Number(m[1]);
+        if (m) onProgress(Number(m[1]));
       }
     });
     let stderr = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => (stderr = (stderr + chunk).slice(-4000)));
     child.on("error", (err) => {
-      console.error(`[develop] ${live.job.token}: cannot start ${PYTHON}: ${err.message}`);
+      console.error(`[develop] ${label}: cannot start ${PYTHON}: ${err.message}`);
       finish(false);
     });
     child.on("close", async (code) => {
-      if (code !== 0) console.error(`[develop] ${live.job.token}: develop.py exited with ${code}\n${stderr}`);
+      if (code !== 0) console.error(`[develop] ${label}: develop.py exited with ${code}\n${stderr}`);
       const manifest = await readFile(path.join(dir, "manifest.json"), "utf8").catch(() => null);
       finish(code === 0 && manifest !== null);
     });

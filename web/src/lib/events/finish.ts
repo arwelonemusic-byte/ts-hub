@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getHubData } from "../data";
 import { getDb } from "../db";
+import { syncEventPhotos } from "../develop/eventPhotos";
 import { refreshAnnouncement } from "../discord/post";
 import { playerIdOf } from "../players";
 import { suggest, type ReplayMatch } from "../replays/match";
@@ -165,6 +166,8 @@ export async function finishGame(eventId: string, codes: string[]): Promise<{ er
     }
   });
   refreshAnnouncement(ev.id);
+  // «Фотокарточки»: the KOKET photos the game server received while it ran are developed now, in the background.
+  void syncEventPhotos({ id: ev.id, startedAt: new Date(r.startedAt).toISOString(), endedAt: new Date(r.endedAt).toISOString() }, true);
   revalidatePath("/events");
   revalidatePath(`/events/${ev.id}`);
   revalidatePath(`/missions/${ev.missionId}`);

@@ -76,6 +76,18 @@ were down for 8 hours. `/etc/systemd/system/postgresql@14-main.service.d/overrid
    and in `/etc/ts-hub.env`: `HUB_DEVELOP_DIR=/var/lib/ts-hub/develop` and
    `HUB_DEVELOP_PYTHON=/var/lib/ts-hub/develop/venv/bin/python`, then restart. Jobs live in
    `/var/lib/ts-hub/develop/<token>/` and are deleted 24 hours after developing; none of it needs a backup.
+7. **«Фотокарточки» (a played game's KOKET photos, `lib/develop/eventPhotos.ts`; needs step 6).** The game server
+   keeps the photos players send in its profile, `/home/reforger/.config/ServerProfile/profile/TS_PhotoUploads/`
+   (only while that folder's `settings.json` says `{"enabled":true,...}`). The unit has `ProtectHome=true`, and the
+   game server's home also holds its passwords, so only that folder is shown to the hub, read-only, by a bind mount
+   (done 2026-12-11; `/etc/fstab.bak-ts-photo-uploads` is the fstab before it):
+   ```sh
+   install -d -o root -g root -m 755 /srv/ts-photo-uploads
+   echo '/home/reforger/.config/ServerProfile/profile/TS_PhotoUploads /srv/ts-photo-uploads none bind,ro,nofail 0 0' >> /etc/fstab
+   systemctl daemon-reload && mount /srv/ts-photo-uploads
+   ```
+   and in `/etc/ts-hub.env`: `HUB_GAME_PHOTOS_DIR=/srv/ts-photo-uploads`, then restart. The prints are kept for good
+   in `HUB_UPLOADS_DIR/photos/<game>/` (back that up with the other uploads).
 
 Re-running `npm run db:seed` later adds missions that aren't in the database yet and refreshes players; it leaves
 existing missions alone unless given `-- --update`, and even then skips missions saved in the hub: the hub is

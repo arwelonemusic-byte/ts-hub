@@ -345,6 +345,24 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   `/koket/<token>/files/…` (private cache), never `/uploads` (Caddy serves that to anyone, cached for good).
   Box setup: deploy/README.md step 6 (venv + `HUB_DEVELOP_DIR` / `HUB_DEVELOP_PYTHON`). Dev: Python with numpy,
   pillow, opencv-python-headless and scipy on the PATH.
+- **«Фотокарточки» from the game** (2026-12-11, for the first event with the camera; `lib/develop/eventPhotos.ts`,
+  `lib/data/photos.ts`): the KOKET photos players took during a played game, developed like /koket's and shown as the
+  game page's photo roll (PhotoRoll / PhotoPrint / PhotoLightbox; the back says «KOKET Золото 200 · со вспышкой» like
+  /koket's). Source: the game server's `$profile:TS_PhotoUploads` (`<UTC day>/<HH-MM-SS>_<name>_<id8>.jpg` + `.json`
+  with the server's own `playerName`, `receivedUtc`, `mission`, the shot info), `HUB_GAME_PHOTOS_DIR` (box:
+  `/srv/ts-photo-uploads`, a read-only bind mount, deploy/README.md step 7). A game's photos are the uploads RECEIVED
+  from 5 min before its replays start to 20 min after they end (uploads trickle in at ~64 KB/s); one in the margins
+  counts only if its `mission` is among those received during the game, so the next op's first photos stay out. Its
+  time on the print is the shot's own (the player's clock) when that is within an hour of the game, else when it
+  arrived. All of a game's photos are developed in one go (`develop.py` over `HUB_DEVELOP_DIR/event-<id>/`, so double
+  exposures pair up; the shared `jobs.runDevelop`), up to 600, one game at a time, and kept for good in
+  `HUB_UPLOADS_DIR/photos/<id>/` under content-hash names + `manifest.json` (the uploads they came from). Started by
+  «Игра окончена» / «Пересчитать» (`finishGame`, forced) and by every view of the game's page for 3 days after it
+  ended (at most every 2 min per game): when the uploads differ from the manifest's (late ones), the lot is developed
+  anew and swapped in; unchanged prints keep their names (developing is deterministic). A game without replays has no
+  times and gets none. A game with no real photos shows the demo roll in dev only. Tested 2026-12-11 with real
+  Workbench uploads placed around a dev game: 10 of 13 counted (the three decoys out), 9 prints with a double
+  exposure in 9 s; a late upload on the next view made 10, the 9 kept their names.
 - **Film Builder** (user request 2026-12-04, a LOCAL tool, never deployed as a page): `python -I
   web/tools/develop/builder.py` serves an editor for designing film looks on `http://127.0.0.1:8790/`, or the next
   free port. It skips any port another app answers on (IPv4 or IPv6 loopback): on Windows a 127.0.0.1 bind succeeds

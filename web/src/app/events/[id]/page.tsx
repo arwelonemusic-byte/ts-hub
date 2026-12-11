@@ -17,6 +17,7 @@ import {
 } from "@/components/event/Panels";
 import { buttonClass, ButtonLink, Eyebrow, Icon, ProgressBar } from "@/components/ui";
 import { getHubData, getPhotoData } from "@/lib/data";
+import { gearLabels, stockLabel } from "@/lib/develop/labels";
 import { duration, minutesBetween } from "@/lib/format";
 import { plural, type Locale, type T } from "@/lib/i18n";
 import { getT } from "@/lib/i18n-server";
@@ -60,6 +61,10 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
     // «Фотокарточки»: what players photographed in the game.
     ev.status === "past" ? getPhotoData().listEventPhotos(ev) : [],
   ]);
+  // A real photo's back names its film the way /koket's prints do: «KOKET Золото 200 · со вспышкой».
+  const prints: GamePhoto[] = photos.map(({ gear, ...p }) =>
+    gear ? { ...p, film: [`KOKET ${stockLabel(t, gear.stock, gear.look)}`, ...gearLabels(t, gear)].join(" · ") } : p,
+  );
 
   return (
     <>
@@ -70,7 +75,7 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
         {ev.status === "upcoming" ? (
           <Upcoming ev={ev} history={history} viewer={viewer} players={players} roles={roles ?? []} announced={announced} comments={comments} now={now} locale={locale} t={t} />
         ) : (
-          <Played ev={ev} history={history} viewer={viewer} comments={comments} photos={photos} now={now} locale={locale} t={t} />
+          <Played ev={ev} history={history} viewer={viewer} comments={comments} photos={prints} now={now} locale={locale} t={t} />
         )}
       </main>
     </>

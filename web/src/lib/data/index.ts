@@ -44,7 +44,7 @@ export function getFixAndFlankData(): FixAndFlankData {
   return fixAndFlankData;
 }
 
-/** «Фотокарточки»: a played game's photos (photos.ts; a demo roll in dev until the processing step on the box exists). */
+/** «Фотокарточки»: a played game's photos (photos.ts: developed by develop/eventPhotos.ts; a demo roll in dev without them). */
 export function getPhotoData(): PhotoData {
   return photoData;
 }
