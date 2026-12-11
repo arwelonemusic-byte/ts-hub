@@ -207,8 +207,9 @@ def main(job):
     for group in frame_groups(frames):
         # A frame's exposures are developed and added up one at a time (filmlook.add_exposure): only the running sum
         # stays in memory, however many negatives say they share the frame (security hardening, 2026-12-10: 72 crafted
-        # "hold=1" negatives held ~4 GB at once). Same sums in the same order as develop_frame.
-        members, total, first = [], None, None
+        # "hold=1" negatives held ~4 GB at once). Same sums in the same order as develop_frame. (The sum is not called
+        # `total`: that is the negatives' count for the progress lines, and a sum by that name broke them, 2026-12-11.)
+        members, light_sum, first = [], None, None
         for name, info in group:
             try:
                 with open(os.path.join(src, name), "rb") as f:
@@ -222,19 +223,19 @@ def main(job):
             except Exception as e:
                 refused.append({"source": name, "reason": "unreadable", "detail": f"{type(e).__name__}: {e}"[:200]})
                 continue
-            if total is None:
-                total, first = light, (seed_of(data), info)
+            if light_sum is None:
+                light_sum, first = light, (seed_of(data), info)
             else:
                 if len(members) == 1:
-                    total = total.astype(np.float32).copy()
-                filmlook.add_exposure(total, light)
+                    light_sum = light_sum.astype(np.float32).copy()
+                filmlook.add_exposure(light_sum, light)
             members.append((name, info))
             del data, light
         try:
             if members:
                 infos = [info for _, info in members]
-                light = total if len(members) == 1 else filmlook.film_shoulder(total)
-                total = None
+                light = light_sum if len(members) == 1 else filmlook.film_shoulder(light_sum)
+                light_sum = None
                 rgb = filmlook.print_light(light, first[1]["look"], first[0])
                 del light
                 name, info = members[0]
