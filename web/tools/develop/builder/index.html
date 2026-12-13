@@ -3,10 +3,14 @@
 <head>
 <meta charset="utf-8">
 <title>Film Builder · KOKET</title>
+<meta name="claude:search" content="A desktop editor for KOKET film looks: pick a game negative, tune a film stock's tone curve, colour, grain, diffusion and vignette with a live GPU preview, and save the looks the TS Hub develops prints with. Dark three-pane editor with stocks and negatives on the left, the picture in the middle and sliders on the right. A film emulation or LUT builder, like a darkroom preset editor.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/builder.css">
+<link rel="stylesheet" href="builder.css">
+<!-- The desktop app (bridge.js) needs files and programs on this computer; builder.py's web server needs nothing. -->
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
 <script>window.BUILDER_TOKEN = "__BUILDER_TOKEN__";</script>
-<script src="/builder.js" defer></script>
+<script src="bridge.js" defer></script>
+<script src="builder.js" defer></script>
 </head>
 <body>
 <header class="top">
@@ -30,6 +34,7 @@
       <div class="sec-head">
         <h2>Stocks</h2>
         <div class="sec-actions">
+          <button id="new" title="A new stock from scratch: every setting off or neutral, so it prints the plain positive">New</button>
           <button id="dup" title="A new stock, starting from the selected one">Duplicate</button>
           <button id="del" title="Delete the selected stock">Delete</button>
         </div>

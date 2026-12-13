@@ -2,9 +2,10 @@
 /*
  * Film Builder, the page. builder.py keeps looks.json and renders exact prints with the hub's own developer; this page
  * previews a look live on the GPU with the same steps as filmlook.develop(), in the same order and with the same maths:
- *   negative → positive (its own base) → linear → the lens' edge blur → softness blur → diffusion → vignette → halation
- *   → white balance → sRGB → B&W mix or the
- *   greens/sky mutes (OpenCV's HSV) → tone curve (scipy's PCHIP, 4096-entry LUT) → split toning → grain.
+ *   negative → positive (its own base) → linear → the lens' edge blur → softness blur → diffusion → clarity → vignette
+ *   → halation
+ *   → white balance → the colour mixer (OKLab) → sRGB → B&W mix or the overall saturation (OpenCV's HSV)
+ *   → tone curve (scipy's PCHIP, 4096-entry LUT) → split toning → grain.
  * Blurs use OpenCV's Gaussian kernel and border (reflect 101). Only the grain's random pattern differs from the print
  * (same strength, size, colour and tone weighting); "Check preview accuracy" compares the rest with grain off.
  * The edge blur is a lens' (lens.json by lens id, the Lens panel), shared by every stock, and only applies to negatives
@@ -13,21 +14,34 @@
  */
 
 const TOKEN = window.BUILDER_TOKEN;
-const PROTECTED = new Set(["portra", "gold", "trix", "none"]);
+// The looks the game's film rolls name (TS_FilmRoll_*.et m_sLook) + the developer's fallback
+const PROTECTED = new Set(["portra", "gold", "chrome", "kosmos", "trix", "kino", "none"]);
 const LOOK_ID = /^[a-z][a-z0-9_]{0,31}$/;
 const NO_LENS = "none"; // the shot info's lens id for a shot with no lens on the camera (filmlook.NO_LENS)
 const DEFAULT_MONO_MIX = [0.34, 0.56, 0.1];
+// The colour mixer's colours and their OKLab hues (filmlook.HSL_COLOURS / HSL_HUES)
+const HSL_COLOURS = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"];
+const HSL_HUES = [29, 53, 110, 142, 195, 264, 294, 328];
 // Fields a look in an older looks.json may lack, at the values the developer assumes for them
 const LOOK_DEFAULTS = {
   diffusion: 0, diffusion_radius: 20, diffusion_threshold: 0.3,
   vignette: 0, vignette_radius: 0.5, vignette_smoothness: 0.5, grain_floor: 0.3, grain_center: 0.5, grain_width: 0.5,
+  hsl_hue: [0, 0, 0, 0, 0, 0, 0, 0], hsl_sat: [1, 1, 1, 1, 1, 1, 1, 1], hsl_lum: [0, 0, 0, 0, 0, 0, 0, 0],
+  clarity: 0, clarity_radius: 25,
 };
 
 function withDefaults(looks) {
   for (const look of Object.values(looks)) {
-    for (const [k, v] of Object.entries(LOOK_DEFAULTS)) if (look[k] === undefined) look[k] = v;
+    for (const [k, v] of Object.entries(LOOK_DEFAULTS)) {
+      if (look[k] === undefined) look[k] = Array.isArray(v) ? v.slice() : v;
+    }
   }
   return looks;
+}
+
+/** The colour mixer leaves the look's colours as they are (filmlook.colour_mix skips it). */
+function mixerNeutral(look) {
+  return look.hsl_hue.every((v) => v === 0) && look.hsl_sat.every((v) => v === 1) && look.hsl_lum.every((v) => v === 0);
 }
 const MONO_PRESETS = [
   ["Neutral", [0.2126, 0.7152, 0.0722]],
@@ -48,14 +62,62 @@ function el(tag, cls, text) {
   return e;
 }
 
+/** builder.py's API: over HTTP when it serves this page, through bridge.js (builder.py --stdio) in the desktop app. */
+const BRIDGE = window.FILM_BUILDER_BRIDGE || null;
+
 async function api(path, opts = {}) {
-  const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), "X-Builder-Token": TOKEN } });
+  const res = BRIDGE
+    ? await BRIDGE.fetch(path, opts)
+    : await fetch(path, { ...opts, headers: { ...(opts.headers || {}), "X-Builder-Token": TOKEN } });
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
     try { msg = (await res.json()).error || msg; } catch { /* not JSON */ }
     throw new Error(msg);
   }
   return res;
+}
+
+/**
+ * A question in the page (a Claude artifact refuses prompt() and confirm()): resolves the text typed when `input` is
+ * given, true for OK without one, null for Cancel or Escape.
+ */
+function ask(text, { input = null, ok = "OK", danger = false } = {}) {
+  return new Promise((resolve) => {
+    const back = el("div", "dialog-back");
+    const box = el("div", "dialog");
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    const field = input === null ? null : el("input");
+    if (field) {
+      field.type = "text";
+      field.value = input;
+      field.spellcheck = false;
+    }
+    const cancel = el("button", "", "Cancel");
+    const go = el("button", danger ? "danger" : "primary", ok);
+    const row = el("div", "dialog-actions");
+    row.append(cancel, go);
+    box.append(el("p", "", text), ...(field ? [field] : []), row);
+    back.append(box);
+    const done = (value) => {
+      removeEventListener("keydown", onKey, true);
+      back.remove();
+      resolve(value);
+    };
+    const onKey = (e) => {
+      if (e.key !== "Escape" && e.key !== "Enter") return;
+      e.preventDefault();
+      e.stopPropagation();
+      done(e.key === "Escape" ? null : field ? field.value : true);
+    };
+    cancel.onclick = () => done(null);
+    go.onclick = () => done(field ? field.value : true);
+    back.onmousedown = (e) => { if (e.target === back) done(null); };
+    addEventListener("keydown", onKey, true);
+    document.body.append(back);
+    (field || go).focus();
+    field?.select();
+  });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -412,6 +474,42 @@ void main() {
   o = vec4(l + u_diff * (texelFetch(u_halo, p, 0).rgb - scattered(l)), 1.0);
 }`;
 
+// filmlook.clarity: log2 luminance (FRAG_CSRC: it and its square, both blurred), the self-guided filter's a and b
+// (FRAG_CAB, blurred again), then each pixel's light moved away from the base by u_clar × the midtone weight.
+const CLARITY = `
+const float CLARITY_EPS = 0.1;     // filmlook.CLARITY_EPS
+const float CLARITY_FLOOR = 1e-4;  // filmlook.CLARITY_FLOOR
+float logLum(vec3 l) { return log2(max(dot(l, vec3(0.2126, 0.7152, 0.0722)), CLARITY_FLOOR)); }
+`;
+const FRAG_CSRC = HEAD + CLARITY + `
+uniform sampler2D u_lin;
+void main() {
+  float i = logLum(texelFetch(u_lin, ivec2(gl_FragCoord.xy), 0).rgb);
+  o = vec4(i, i * i, 0.0, 1.0);
+}`;
+const FRAG_CAB = HEAD + CLARITY + `
+uniform sampler2D u_m;  // the blurred log2 luminance and its blurred square
+void main() {
+  vec2 m = texelFetch(u_m, ivec2(gl_FragCoord.xy), 0).rg;
+  float v = max(m.y - m.x * m.x, 0.0);
+  float a = v / (v + CLARITY_EPS);
+  o = vec4(a, m.x - a * m.x, 0.0, 1.0);
+}`;
+const FRAG_CMIX = HEAD + CLARITY + `
+uniform sampler2D u_lin;
+uniform sampler2D u_ab;  // the blurred a and b
+uniform float u_clar;
+float l2s(float x) { x = clamp(x, 0.0, 1.0); return x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1.0 / 2.4) - 0.055; }
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 l = texelFetch(u_lin, p, 0).rgb;
+  vec2 ab = texelFetch(u_ab, p, 0).rg;
+  float i = logLum(l);
+  float base = ab.x * i + ab.y;
+  float t = l2s(exp2(base));
+  o = vec4(l * exp2(u_clar * (4.0 * t * (1.0 - t)) * (i - base)), 1.0);
+}`;
+
 // filmlook.vignette_mask: the share of light reaching a pixel (symmetric, so the flipped rows don't matter).
 const VIGNETTE = `
 uniform vec3 u_vig;      // intensity, radius, smoothness (half-diagonals from the centre)
@@ -450,10 +548,10 @@ uniform vec3 u_wb;
 uniform int u_mono;
 uniform vec3 u_mix;
 uniform float u_sat;
-uniform float u_gsat;
-uniform float u_gshift;
-uniform float u_ssat;
-uniform float u_sshift;
+uniform int u_hmix;           // 1: the colour mixer isn't neutral (filmlook.colour_mix leaves a neutral one out)
+uniform float u_hhue[8];      // hsl_hue, hsl_sat, hsl_lum in HSL_COLOURS order
+uniform float u_hsat[8];
+uniform float u_hlum[8];
 uniform vec3 u_shadow;
 uniform vec3 u_high;
 uniform float u_grain;
@@ -499,17 +597,60 @@ vec3 hsv2rgb(vec3 c) {
   if (sector == 4) return vec3(t3, t1, t0);
   return vec3(t0, t1, t2);
 }
-float band(float h, float center, float width) {
-  float d = abs(mod(h - center + 180.0, 360.0) - 180.0);
-  return pow(clamp(1.0 - d / width, 0.0, 1.0), 1.5);
-}
-vec3 hueAdjust(vec3 rgb) {
+// filmlook.saturate: OpenCV's HSV saturation times the look's
+vec3 saturate(vec3 rgb) {
   vec3 hsv = rgb2hsv(rgb);
-  float g = band(hsv.x, 105.0, 55.0);
-  float b = band(hsv.x, 210.0, 40.0);
-  float s = hsv.y * (1.0 + g * (u_gsat - 1.0) + b * (u_ssat - 1.0));
-  float h = hsv.x + g * u_gshift + b * u_sshift;
-  return hsv2rgb(vec3(mod(h, 360.0), clamp(s * u_sat, 0.0, 1.0), hsv.z));
+  return hsv2rgb(vec3(hsv.x, clamp(hsv.y * u_sat, 0.0, 1.0), hsv.z));
+}
+
+// filmlook.colour_mix: the colour mixer in OKLab (Ottosson's matrices, rows; inverses as numpy's)
+const float HSL_HUES[8] = float[8](29.0, 53.0, 110.0, 142.0, 195.0, 264.0, 294.0, 328.0);
+const vec2 LUM_GATE = vec2(0.015, 0.08);
+vec3 toOklab(vec3 c) {
+  vec3 lms = vec3(dot(c, vec3(0.4122214708, 0.5363325363, 0.0514459929)),
+                  dot(c, vec3(0.2119034982, 0.6806995451, 0.1073969566)),
+                  dot(c, vec3(0.0883024619, 0.2817188376, 0.6299787005)));
+  lms = sign(lms) * pow(abs(lms), vec3(1.0 / 3.0));
+  return vec3(dot(lms, vec3(0.2104542553, 0.7936177850, -0.0040720468)),
+              dot(lms, vec3(1.9779984951, -2.4285922050, 0.4505937099)),
+              dot(lms, vec3(0.0259040371, 0.7827717662, -0.8086757660)));
+}
+vec3 fromOklab(vec3 lab) {
+  vec3 lms = vec3(dot(lab, vec3(0.9999999985, 0.3963377922, 0.2158037580)),
+                  dot(lab, vec3(1.0000000089, -0.1055613423, -0.0638541748)),
+                  dot(lab, vec3(1.0000000546, -0.0894841821, -1.2914855380)));
+  lms = lms * lms * lms;
+  return vec3(dot(lms, vec3(4.0767419429, -3.3077119912, 0.2309699769)),
+              dot(lms, vec3(-1.2684381262, 2.6097576043, -0.3413194243)),
+              dot(lms, vec3(-0.0041960551, -0.7034186762, 1.7076146700)));
+}
+// filmlook.hsl_blend: the setting at hue h, a smoothstep blend of the two colours it lies between
+float hslBlend(float h, float v[8]) {
+  float lo = HSL_HUES[7] - 360.0, hi = HSL_HUES[0], vlo = v[7], vhi = v[0];
+  for (int i = 0; i < 8; i++) {
+    if (h >= HSL_HUES[i]) {
+      lo = HSL_HUES[i];
+      vlo = v[i];
+      hi = i < 7 ? HSL_HUES[i + 1] : HSL_HUES[0] + 360.0;
+      vhi = i < 7 ? v[i + 1] : v[0];
+    }
+  }
+  float t = clamp((h - lo) / (hi - lo), 0.0, 1.0);
+  return vlo + (vhi - vlo) * (t * t * (3.0 - 2.0 * t));
+}
+vec3 colourMix(vec3 lin) {
+  vec3 lab = toOklab(lin);
+  float chroma = length(lab.yz);
+  float h = chroma > 0.0 ? mod(degrees(atan(lab.z, lab.y)), 360.0) : 0.0;  // numpy's arctan2(0, 0) = 0
+  float turn = radians(h + hslBlend(h, u_hhue));
+  float c = chroma * max(hslBlend(h, u_hsat), 0.0);
+  vec3 m = fromOklab(vec3(lab.x, c * cos(turn), c * sin(turn)));
+  float t = clamp((chroma - LUM_GATE.x) / (LUM_GATE.y - LUM_GATE.x), 0.0, 1.0);
+  m *= exp2(hslBlend(h, u_hlum) * (t * t * (3.0 - 2.0 * t)));
+  float y = max(dot(m, W), 0.0);
+  float low = min(min(m.r, m.g), m.b);
+  if (low < 0.0) m = y + (m - y) * (y / max(y - low, 1e-9));
+  return m;
 }
 float lut(float v) { return texelFetch(u_lut, ivec2(clamp(int(v * 4095.0), 0, 4095), 0), 0).r; }
 
@@ -523,9 +664,10 @@ void main() {
     lin = lin + u_halation * glow * vec3(1.0, 0.38, 0.14) * (1.0 - lin);
   }
   lin *= u_wb;
+  if (u_mono == 0 && u_hmix == 1) lin = colourMix(lin);
   vec3 x = l2s3(lin);
   if (u_mono == 1) x = vec3(dot(x, u_mix));
-  else x = hueAdjust(x);
+  else x = saturate(x);
   x = clamp(x, 0.0, 1.0);
   x = vec3(lut(x.r), lut(x.g), lut(x.b));
   float lum = dot(x, W);
@@ -559,6 +701,9 @@ class Engine {
       hi: this.program(FRAG_HI),
       dsrc: this.program(FRAG_DSRC),
       dmix: this.program(FRAG_DMIX),
+      csrc: this.program(FRAG_CSRC),
+      cab: this.program(FRAG_CAB),
+      cmix: this.program(FRAG_CMIX),
       main: this.program(FRAG_MAIN),
     };
     this.fbos = new Map();
@@ -680,7 +825,12 @@ class Engine {
       this.canvas.height = h;
       const F4 = [gl.RGBA32F, gl.RGBA, gl.FLOAT];
       const F1 = [gl.R32F, gl.RED, gl.FLOAT];
+      const F2 = [gl.RG32F, gl.RG, gl.FLOAT];
       this.neg = this.sizedTexture(gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE);
+      this.csrc = this.sizedTexture(...F2);
+      this.cblur = this.sizedTexture(...F2);
+      this.tmp2 = this.sizedTexture(...F2);
+      this.clar = this.sizedTexture(...F4);
       this.lin = this.sizedTexture(...F4);
       this.dusty = this.sizedTexture(...F4);
       this.edge = this.sizedTexture(...F4);
@@ -805,6 +955,26 @@ class Engine {
       this.cache.diff = null;
       this.cache.glow = undefined;
     }
+    // 1c. clarity: midtone local contrast against an edge-aware base, on the light before the vignette
+    if (look.clarity) {
+      const sigma = look.clarity_radius * scale;
+      const clarKey = JSON.stringify([this.cache.dust, this.cache.edge, soft, this.cache.diff, look.clarity, sigma]);
+      if (this.cache.clar !== clarKey) {
+        this.pass(this.progs.csrc, this.csrc, { u_lin: ["tex", lin] });
+        this.blur(this.csrc, this.cblur, this.tmp2, sigma);
+        this.pass(this.progs.cab, this.csrc, { u_m: ["tex", this.cblur] });
+        this.blur(this.csrc, this.cblur, this.tmp2, sigma);
+        this.pass(this.progs.cmix, this.clar, {
+          u_lin: ["tex", lin], u_ab: ["tex", this.cblur], u_clar: ["f", look.clarity],
+        });
+        this.cache.clar = clarKey;
+        this.cache.glow = undefined;
+      }
+      lin = this.clar;
+    } else if (this.cache.clar !== null) {
+      this.cache.clar = null;
+      this.cache.glow = undefined;
+    }
     // 1b. vignette (applied in the shaders), on the light before halation sees it
     const vig = {
       u_vig: ["v3", [look.vignette || 0, look.vignette_radius ?? 0.5, look.vignette_smoothness ?? 0.5]],
@@ -848,10 +1018,10 @@ class Engine {
       u_mono: ["i", look.mono ? 1 : 0],
       u_mix: ["v3", look.mono_mix || DEFAULT_MONO_MIX],
       u_sat: ["f", look.sat],
-      u_gsat: ["f", look.green_sat],
-      u_gshift: ["f", look.green_shift],
-      u_ssat: ["f", look.sky_sat],
-      u_sshift: ["f", look.sky_shift],
+      u_hmix: ["i", mixerNeutral(look) ? 0 : 1],
+      u_hhue: ["fv", look.hsl_hue],
+      u_hsat: ["fv", look.hsl_sat],
+      u_hlum: ["fv", look.hsl_lum],
       u_shadow: ["v3", look.shadow_tint],
       u_high: ["v3", look.highlight_tint],
       u_grain: ["f", look.grain],
@@ -1420,16 +1590,58 @@ function selectLook(id) {
   render();
 }
 
-function duplicate() {
+// A stock from scratch ("New"): every step off or neutral, so it prints the plain positive (the lens' edge blur and a
+// flash's dust aside: they belong to the lens and the flash, not to a stock). "No look" (none) is not this: it is the
+// developer's fallback for unknown looks, with softness and grain.
+const VANILLA_LOOK = {
+  mono: false, curve: [[0, 0], [1, 1]], wb: [1, 1, 1], sat: 1,
+  hsl_hue: [0, 0, 0, 0, 0, 0, 0, 0], hsl_sat: [1, 1, 1, 1, 1, 1, 1, 1], hsl_lum: [0, 0, 0, 0, 0, 0, 0, 0],
+  shadow_tint: [0, 0, 0], highlight_tint: [0, 0, 0], halation: 0, soft: 0, clarity: 0, clarity_radius: 25,
+  diffusion: 0, diffusion_radius: 20, diffusion_threshold: 0.3, vignette: 0, vignette_radius: 0.5,
+  vignette_smoothness: 0.5, grain: 0, grain_size: 0.75, chroma_grain: 0, grain_floor: 0.3, grain_center: 0.5,
+  grain_width: 0.5,
+};
+
+/** Asks for a new stock's id (suggestion first); the id, or null after a cancel, a refused id or a stock change. */
+async function askNewId(text, suggestion, ok) {
+  const from = S.cur;
+  const answer = await ask(text, { input: suggestion, ok });
+  if (answer === null || S.cur !== from) return null;
+  const id = answer.trim();
+  if (!LOOK_ID.test(id)) {
+    status(`"${id}" won't do: a-z, 0-9 and _, starting with a letter, up to 32.`, true);
+    return null;
+  }
+  if (S.work[id]) {
+    status(`There is a stock "${id}" already.`, true);
+    return null;
+  }
+  return id;
+}
+
+async function newStock() {
+  commit();
+  const from = S.cur;
+  let suggestion = "stock_1";
+  for (let i = 2; S.work[suggestion]; i++) suggestion = `stock_${i}`;
+  const id = await askNewId("Id of the new stock, which starts from scratch: every setting off or neutral "
+    + "(a-z, 0-9 and _; a film roll in the game names it):", suggestion, "Create");
+  if (!id) return;
+  S.work[id] = clone(VANILLA_LOOK);
+  S.order.splice(S.order.indexOf(from) + 1, 0, id);
+  selectLook(id);
+  status(`New stock "${id}" from scratch: the plain positive, every step off. Name it above; `
+    + "Save writes it to looks.json.");
+}
+
+async function duplicate() {
   commit();
   const base = S.cur;
   let suggestion = `${base}_2`;
   for (let i = 2; S.work[suggestion]; i++) suggestion = `${base}_${i}`;
-  const answer = prompt("Id of the new stock (a-z, 0-9 and _; a film roll in the game names it):", suggestion);
-  if (answer === null) return;
-  const id = answer.trim();
-  if (!LOOK_ID.test(id)) return status(`"${id}" won't do: a-z, 0-9 and _, starting with a letter, up to 32.`, true);
-  if (S.work[id]) return status(`There is a stock "${id}" already.`, true);
+  const id = await askNewId("Id of the new stock (a-z, 0-9 and _; a film roll in the game names it):", suggestion,
+    "Duplicate");
+  if (!id) return;
   const look = clone(S.work[base]);
   look.title = `${look.title || base} (copy)`;
   S.work[id] = look;
@@ -1438,13 +1650,13 @@ function duplicate() {
   status(`New stock "${id}" from "${base}". Save writes it to looks.json.`);
 }
 
-function deleteStock() {
+async function deleteStock() {
   const id = S.cur;
   if (S.order.length <= 1) return;
   const warn = PROTECTED.has(id)
     ? `"${id}" is a look the game's film rolls use: without it their photos fall back to the default look.\n\nDelete it anyway?`
     : `Delete the stock "${id}"? It goes from looks.json on Save.`;
-  if (!confirm(warn)) return;
+  if (!(await ask(warn, { ok: "Delete", danger: true })) || S.cur !== id || !S.work[id]) return;
   const at = S.order.indexOf(id);
   S.order.splice(at, 1);
   delete S.work[id];
@@ -1465,14 +1677,10 @@ const GROUPS = [
   {
     title: "Colour",
     when: (l) => !l.mono,
-    note: "Greens = yellow-green foliage (hues 50–160°), sky = blues (170–250°). Shifts in degrees of hue.",
-    rows: [
-      ["sat", null, "Saturation", 0, 1.6, 0.01],
-      ["green_sat", null, "Greens: saturation", 0, 1.6, 0.01],
-      ["green_shift", null, "Greens: hue shift", -30, 30, 0.5],
-      ["sky_sat", null, "Sky: saturation", 0, 1.6, 0.01],
-      ["sky_shift", null, "Sky: hue shift", -30, 30, 0.5],
-    ],
+    build: buildColour,
+    note: "Each colour's hue shift (degrees), saturation (× its colourfulness, 1 = unchanged) and luminance (stops of "
+      + "light; greys stay as they are), in OKLab after the white balance. Between two colours a hue gets a blend of "
+      + "both settings, so each fades out at its neighbours. Saturation above the tabs is the overall one, after the mixer.",
   },
   {
     title: "B&W filter",
@@ -1497,6 +1705,13 @@ const GROUPS = [
     title: "Optics",
     note: "Softness: blur in pixels at 1500 px wide. Halation: the red-orange glow around bright highlights.",
     rows: [["soft", null, "Softness", 0, 2, 0.05], ["halation", null, "Halation", 0, 0.6, 0.01]],
+  },
+  {
+    title: "Clarity",
+    note: "Local contrast in the midtones, like Lightroom's Clarity: + brings out texture and shape, − melts it into a "
+      + "soft glow. Edge-aware, so a strong edge (a roof against the sky) gets no halo. Radius: the size of the detail "
+      + "it works on, in pixels at 1500 px wide. On the light before the vignette; nothing changes at black or white.",
+    rows: [["clarity", null, "Amount", -1, 1, 0.01], ["clarity_radius", null, "Radius", 5, 80, 1]],
   },
   {
     title: "Diffusion filter",
@@ -1846,6 +2061,53 @@ function buildFlashPanel(root) {
   root.append(box);
 }
 
+// The colour mixer's tabs: the look field, its slider range and step, and each colour's track at a slider position
+// (CSS oklch, whose hue is the mixer's OKLab hue)
+const MIXER_TABS = [
+  { key: "hsl_hue", label: "Hue", min: -60, max: 60, step: 0.1,
+    track: (h) => `linear-gradient(90deg, oklch(0.72 0.13 ${h - 60}), oklch(0.72 0.13 ${h}), oklch(0.72 0.13 ${h + 60}))` },
+  { key: "hsl_sat", label: "Saturation", min: 0, max: 2, step: 0.01,
+    track: (h) => `linear-gradient(90deg, oklch(0.72 0 ${h}), oklch(0.72 0.1 ${h}), oklch(0.72 0.22 ${h}))` },
+  { key: "hsl_lum", label: "Luminance", min: -1.5, max: 1.5, step: 0.01,
+    track: (h) => `linear-gradient(90deg, oklch(0.3 0.08 ${h}), oklch(0.62 0.12 ${h}), oklch(0.92 0.06 ${h}))` },
+];
+let mixerTab = "hsl_hue";
+
+function buildColour(body) {
+  body.append(slider("sat", null, "Saturation", 0, 1.6, 0.01));
+  const seg = el("div", "type-seg mixer-tabs");
+  const rows = el("div", "mixer-rows");
+  let mine = []; // the shown tab's slider refreshers, dropped from showers when another tab replaces its rows
+  const show = () => {
+    const tab = MIXER_TABS.find((t) => t.key === mixerTab);
+    for (const b of seg.children) b.classList.toggle("on", b.dataset.key === mixerTab);
+    showers = showers.filter((fn) => !mine.includes(fn));
+    const before = showers.length;
+    rows.replaceChildren();
+    HSL_COLOURS.forEach((name, i) => {
+      const row = slider(tab.key, i, name, tab.min, tab.max, tab.step);
+      const sw = el("span", "swatch");
+      sw.style.background = `oklch(0.7 0.15 ${HSL_HUES[i]})`;
+      row.querySelector("label").prepend(sw);
+      const range = row.querySelector('input[type="range"]');
+      range.classList.add("mix");
+      range.style.setProperty("--trk", tab.track(HSL_HUES[i]));
+      rows.append(row);
+    });
+    mine = showers.slice(before);
+    for (const fn of mine) fn();
+  };
+  for (const tab of MIXER_TABS) {
+    const b = el("button", "", tab.label);
+    b.dataset.key = tab.key;
+    b.title = `Each colour's ${tab.label.toLowerCase()} (double-click a colour's name: back to its saved value)`;
+    b.onclick = () => { mixerTab = tab.key; show(); };
+    seg.append(b);
+  }
+  body.append(seg, rows);
+  show();
+}
+
 function buildIdentity(body, look) {
   const seg = el("div", "type-seg");
   const colour = el("button", "", "Colour negative");
@@ -2029,6 +2291,7 @@ function sampleLabel(s) {
 
 function renderSamples() {
   const ul = $("samples");
+  thumbWatch?.disconnect();
   ul.replaceChildren();
   const shown = S.samples.filter((s) => S.filter === "all" || s.kind === S.filter);
   for (const s of shown) {
@@ -2038,13 +2301,52 @@ function renderSamples() {
     const img = el("img");
     img.loading = "lazy";
     img.alt = "";
-    img.src = `/api/thumb?id=${encodeURIComponent(s.id)}&t=${encodeURIComponent(TOKEN)}`;
+    setThumb(img, s);
     const cap = el("div", "cap");
     cap.append(el("span", "", s.name.replace(/^TS_/, "").replace(/\.jpe?g$/i, "")), el("span", "", sampleLabel(s)));
     li.title = `${s.name} · ${s.folder}${s.look ? ` · shot on ${s.look}` : ""}`;
     li.append(img, cap);
     li.onclick = () => selectSample(s);
     ul.append(li);
+  }
+}
+
+/** Over HTTP a thumbnail is a URL; through the bridge it is fetched when it scrolls into view and kept as a blob URL. */
+const thumbs = new Map();
+let thumbWatch = null;
+
+function setThumb(img, s) {
+  if (!BRIDGE) {
+    img.src = `/api/thumb?id=${encodeURIComponent(s.id)}&t=${encodeURIComponent(TOKEN)}`;
+    return;
+  }
+  const key = `${s.id}:${s.mtime}`;
+  if (thumbs.has(key)) {
+    img.src = thumbs.get(key);
+    return;
+  }
+  img.dataset.thumb = s.id;
+  img.dataset.key = key;
+  thumbWatch ||= new IntersectionObserver((seen) => {
+    for (const e of seen) {
+      if (!e.isIntersecting) continue;
+      thumbWatch.unobserve(e.target);
+      loadThumb(e.target);
+    }
+  }, { root: $("samples"), rootMargin: "200px" });
+  thumbWatch.observe(img);
+}
+
+async function loadThumb(img) {
+  const { thumb: id, key } = img.dataset;
+  try {
+    if (!thumbs.has(key)) {
+      const blob = await (await api(`/api/thumb?id=${encodeURIComponent(id)}`)).blob();
+      thumbs.set(key, URL.createObjectURL(blob));
+    }
+    img.src = thumbs.get(key);
+  } catch {
+    // a negative that went away: the list is refreshed on the next focus
   }
 }
 
@@ -2212,6 +2514,7 @@ function wire() {
   $("undo").onclick = undo;
   $("redo").onclick = redo;
   $("revert").onclick = revert;
+  $("new").onclick = newStock;
   $("dup").onclick = duplicate;
   $("del").onclick = deleteStock;
   $("exact").onclick = exactPrint;
@@ -2284,10 +2587,13 @@ function wire() {
     $("drop").hidden = true;
     if (e.dataTransfer?.files?.length) uploadFiles(e.dataTransfer.files);
   });
-  addEventListener("beforeunload", (e) => {
-    commit();
-    if (unsavedIds().size || lensDirty() || flashDirty()) e.preventDefault();
-  });
+  // In the desktop app a held unload would keep its window from closing, with no question asked.
+  if (!BRIDGE) {
+    addEventListener("beforeunload", (e) => {
+      commit();
+      if (unsavedIds().size || lensDirty() || flashDirty()) e.preventDefault();
+    });
+  }
 }
 
 async function init() {
@@ -2319,4 +2625,6 @@ async function init() {
   }
 }
 
-init();
+// The desktop app starts once bridge.js has its helper running.
+if (BRIDGE) BRIDGE.ready.then(init);
+else init();

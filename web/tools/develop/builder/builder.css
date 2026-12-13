@@ -164,6 +164,14 @@ details:not([open]) summary::after { content: "▸"; }
 .row label.changed::after { content: " •"; color: var(--accent); }
 .row input[type="number"] { width: 58px; padding: 2px 4px; font-family: var(--mono); font-size: 11.5px; text-align: right; }
 .row input[type="range"] { width: 100%; accent-color: var(--accent); }
+/* the colour mixer: tabs, a swatch before each colour's name, the slider's track in that colour */
+.mixer-tabs { margin-top: 6px; }
+.mixer-rows { display: flex; flex-direction: column; gap: 6px; }
+.swatch { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+.row input[type="range"].mix { -webkit-appearance: none; appearance: none; height: 6px; border-radius: 3px; background: var(--trk); margin: 0; }
+.row input[type="range"].mix::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #f2f2f2; border: 1px solid #111; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25); cursor: ew-resize; }
+.row input[type="range"].mix::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #f2f2f2; border: 1px solid #111; cursor: ew-resize; }
+.row input[type="range"].mix::-moz-range-track { background: transparent; }
 .sub { font-size: 11px; color: var(--fg-3); margin-top: 4px; }
 .chips { display: flex; gap: 4px; flex-wrap: wrap; }
 .chips button { padding: 2px 8px; font-size: 12px; }
@@ -198,3 +206,33 @@ textarea { width: 100%; min-height: 54px; resize: vertical; font-size: 12px; }
   pointer-events: none;
 }
 .drop div { border: 2px dashed var(--accent); border-radius: 12px; padding: 40px 60px; font-size: 16px; color: var(--accent); }
+
+/* -- questions (ask() in builder.js) and the desktop app's start screen (bridge.js) ------------------------------ */
+.dialog-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: grid; place-items: center; z-index: 20; }
+.dialog {
+  width: min(440px, calc(100vw - 32px));
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.dialog p { margin: 0; white-space: pre-line; font-size: 14px; }
+.dialog input[type="text"] { width: 100%; padding: 6px 8px; font-family: var(--mono); }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.dialog-actions button { padding: 6px 14px; }
+button.danger { background: var(--danger); color: #1a0500; border-color: var(--danger); font-weight: 600; }
+
+.app-gate { position: fixed; inset: 0; z-index: 30; background: var(--bg); display: grid; place-items: center; padding: 24px; }
+.app-card { width: min(560px, 100%); display: flex; flex-direction: column; gap: 14px; }
+.app-card h1 { margin: 0; font-size: 22px; color: var(--accent); letter-spacing: 0.04em; }
+.app-card p { margin: 0; color: var(--fg-2); font-size: 14px; line-height: 1.5; }
+.app-card .err { color: var(--danger); white-space: pre-wrap; font-family: var(--mono); font-size: 12px; max-height: 180px; overflow: auto; }
+.app-card label { display: flex; flex-direction: column; gap: 4px; color: var(--fg-2); font-size: 12px; }
+.app-card input[type="text"], .app-card textarea { width: 100%; padding: 6px 8px; font-family: var(--mono); font-size: 12px; }
+.app-card textarea { min-height: 54px; }
+.app-card .row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.app-card .row-btns button { padding: 7px 16px; font-size: 14px; }

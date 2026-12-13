@@ -2,8 +2,8 @@
   "helios44": {
     "title": "Helios-44M",
     "edge_blur": {
-      "amount": 0.016,
-      "radius": 0.33,
+      "amount": 0.019,
+      "radius": 0.46,
       "smoothness": 0.59
     }
   }

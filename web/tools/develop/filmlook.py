@@ -3,7 +3,7 @@
 Usage: python -I filmlook.py <in.jpg> <out.jpg> <look> [seed]
 Looks: the ids in looks.json (portra, gold, trix, none = grain only, plus any made with the Film Builder)
 develop.py calls `develop()` on a positive it has just inverted from a negative.
-Deps: numpy, pillow, opencv-python-headless (blur, HSV), scipy (the tone curve) — see requirements.txt.
+Deps: numpy, pillow, opencv-python-headless (blur, HSV saturation), scipy (the tone curve) — see requirements.txt.
 """
 import json, math, os, sys, zlib
 import numpy as np
@@ -28,11 +28,37 @@ DUST_FIELDS = ["count", "variation", "blob_share", "blob_size", "blob_light", "b
 DEFAULT_FLASH_COLOR = [1.0, 0.97, 0.92]  # as the game's flash light (TS_FlashLight.et)
 
 # A look's fields in the order looks.json keeps them (title and notes are for the Film Builder only).
-LOOK_FIELDS = ["title", "notes", "mono", "curve", "wb", "sat", "mono_mix", "green_sat", "green_shift", "sky_sat",
-               "sky_shift", "shadow_tint", "highlight_tint", "halation", "soft", "diffusion", "diffusion_radius",
-               "diffusion_threshold", "vignette", "vignette_radius", "vignette_smoothness", "grain", "grain_size",
-               "chroma_grain", "grain_floor", "grain_center", "grain_width"]
+LOOK_FIELDS = ["title", "notes", "mono", "curve", "wb", "sat", "mono_mix", "hsl_hue", "hsl_sat", "hsl_lum",
+               "shadow_tint", "highlight_tint", "halation", "soft", "clarity", "clarity_radius", "diffusion",
+               "diffusion_radius", "diffusion_threshold", "vignette", "vignette_radius", "vignette_smoothness", "grain",
+               "grain_size", "chroma_grain", "grain_floor", "grain_center", "grain_width"]
 LUM = np.array([0.2126, 0.7152, 0.0722], np.float32)
+
+# The colour mixer (colour_mix, the Film Builder's Colour panel, like Lightroom's HSL): eight colours, each with a hue
+# shift (hsl_hue, degrees of OKLab hue), a saturation (hsl_sat, OKLab chroma times this) and a luminance (hsl_lum, stops
+# of light). HSL_HUES = each colour's OKLab hue: sRGB red, orange (1, .5, 0), yellow, green, aqua (0, 1, 1), blue,
+# purple (.5, 0, 1) and magenta. Between two neighbouring colours a pixel's setting is a smoothstep blend of theirs.
+HSL_COLOURS = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"]
+HSL_HUES = np.array([29, 53, 110, 142, 195, 264, 294, 328], np.float32)
+HSL_NEUTRAL = {"hsl_hue": [0.0] * 8, "hsl_sat": [1.0] * 8, "hsl_lum": [0.0] * 8}
+# Luminance only moves colours: none on greys, full from LUM_GATE[1] of OKLab chroma (game foliage and sky ~0.08)
+LUM_GATE = (0.015, 0.08)
+# Linear sRGB → LMS → OKLab (Björn Ottosson's matrices) and back
+OK_M1 = np.array([[0.4122214708, 0.5363325363, 0.0514459929],
+                  [0.2119034982, 0.6806995451, 0.1073969566],
+                  [0.0883024619, 0.2817188376, 0.6299787005]], np.float32)
+OK_M2 = np.array([[0.2104542553, 0.7936177850, -0.0040720468],
+                  [1.9779984951, -2.4285922050, 0.4505937099],
+                  [0.0259040371, 0.7827717662, -0.8086757660]], np.float32)
+OK_M1_INV = np.linalg.inv(OK_M1.astype(np.float64)).astype(np.float32)
+OK_M2_INV = np.linalg.inv(OK_M2.astype(np.float64)).astype(np.float32)
+
+# Clarity (Lightroom's): local contrast of log2 luminance against a base layer that a self-guided filter keeps edge-aware.
+# CLARITY_EPS (stops squared) = how big a brightness step the base follows instead of smoothing it over: an edge that
+# much stronger than the neighbourhood's texture keeps no halo (tried on game photos 2026-12-13: a plain Gaussian base
+# haloed roofs against the sky, 0.5 a little, 0.02..0.1 none). CLARITY_FLOOR keeps black out of log2.
+CLARITY_EPS = 0.1
+CLARITY_FLOOR = 1e-4
 
 
 def load_looks(path=LOOKS_FILE):
@@ -117,22 +143,52 @@ def tone_curve(x, pts):
     return lut[idx]
 
 
-def hue_adjust(rgb, look):
-    """Mute and shift foliage greens and sky blues (game colours are far more saturated than film)."""
+def saturate(rgb, sat):
+    """The look's overall saturation: OpenCV's HSV saturation of the sRGB-encoded colour, times sat."""
     hsv = cv2.cvtColor(rgb.astype(np.float32), cv2.COLOR_RGB2HSV)  # H 0..360, S 0..1, V 0..1
-    h, s = hsv[..., 0], hsv[..., 1]
-
-    def band(center, width):
-        d = np.abs(((h - center + 180) % 360) - 180)
-        return np.clip(1 - d / width, 0, 1) ** 1.5
-
-    g = band(105, 55)   # yellow-green .. green
-    b = band(210, 40)   # sky blue
-    s *= 1 + g * (look["green_sat"] - 1) + b * (look["sky_sat"] - 1)
-    h += g * look["green_shift"] + b * look["sky_shift"]
-    hsv[..., 0] = h % 360
-    hsv[..., 1] = np.clip(s * look["sat"], 0, 1)
+    hsv[..., 1] = np.clip(hsv[..., 1] * sat, 0, 1)
     return cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
+
+
+def hsl_settings(look):
+    """The look's colour mixer settings as three float32 arrays in HSL_COLOURS order: hue, saturation, luminance."""
+    return tuple(np.array(look.get(f, HSL_NEUTRAL[f]), np.float32) for f in ("hsl_hue", "hsl_sat", "hsl_lum"))
+
+
+def hsl_blend(h, values):
+    """Each pixel's setting at its OKLab hue h (degrees, 0..360) from the eight colours' values (HSL_COLOURS order): a
+    smoothstep blend of the two colours its hue lies between, so a colour's setting fades out at its neighbours' hues
+    and every hue's weights add up to one. Between magenta and red the blend wraps round."""
+    hues = np.concatenate([HSL_HUES[-1:] - 360, HSL_HUES, HSL_HUES[:1] + 360])
+    vals = np.concatenate([values[-1:], values, values[:1]]).astype(np.float32)
+    i = np.clip(np.searchsorted(hues, h, side="right") - 1, 0, len(hues) - 2)
+    t = np.clip((h - hues[i]) / (hues[i + 1] - hues[i]), 0, 1)
+    return vals[i] + (vals[i + 1] - vals[i]) * (t * t * (3 - 2 * t))
+
+
+def colour_mix(lin, look):
+    """The colour mixer (HSL_COLOURS, the look's hsl_hue / hsl_sat / hsl_lum) on linear light. In OKLab each pixel's
+    hue turns by its hue setting and its chroma is multiplied by its saturation, at the same lightness; then its light
+    is multiplied by 2^luminance, which keeps its OKLab hue and its chroma for its lightness, faded out towards grey
+    (LUM_GATE: a grey's hue is noise). Every setting is read at the pixel's own hue (hsl_blend). A colour pushed below
+    black in a channel is pulled towards its own grey (Rec. 709 luminance) until it fits. Neutral settings return lin
+    itself, untouched."""
+    hue, sat, lum = hsl_settings(look)
+    if not (hue.any() or (sat != 1).any() or lum.any()):
+        return lin
+    lab = np.cbrt(lin @ OK_M1.T) @ OK_M2.T
+    chroma = np.hypot(lab[..., 1], lab[..., 2])
+    h = np.degrees(np.arctan2(lab[..., 2], lab[..., 1])) % np.float32(360)
+    turn = np.radians(h + hsl_blend(h, hue))
+    c = chroma * np.maximum(hsl_blend(h, sat), 0)
+    lab = np.stack([lab[..., 0], c * np.cos(turn), c * np.sin(turn)], axis=-1)
+    out = ((lab @ OK_M2_INV.T) ** 3) @ OK_M1_INV.T
+    t = np.clip((chroma - np.float32(LUM_GATE[0])) / np.float32(LUM_GATE[1] - LUM_GATE[0]), 0, 1)
+    out *= np.exp2(hsl_blend(h, lum) * (t * t * (3 - 2 * t)))[..., None]
+    y = np.maximum(out @ LUM, 0)[..., None]
+    low = out.min(axis=-1, keepdims=True)
+    fit = np.where(low < 0, y / np.maximum(y - low, np.float32(1e-9)), 1)
+    return (y + (out - y) * fit).astype(np.float32)
 
 
 def grain_field(shape, size, seed, chroma):
@@ -166,6 +222,28 @@ def vignette_mask(shape, look):
     width = max(look.get("vignette_smoothness", 0.5), 1e-4)
     t = np.clip((r - start) / width, 0, 1)
     return (1 - look["vignette"] * (t * t * (3 - 2 * t))).astype(np.float32)
+
+
+def clarity(lin, look, scale):
+    """The look's clarity on linear light: each pixel's log2 luminance moved away from (clarity > 0) or towards
+    (clarity < 0) a base layer, by clarity × the difference, weighted to the midtones (4t(1 - t), t = the base's
+    sRGB-encoded brightness: none at black and white). The base is a self-guided filter of the log2 luminance (He et
+    al., with Gaussian windows of clarity_radius px at 1500 px long side: OpenCV's kernel and reflect-101 border, as
+    every blur here), so a strong edge keeps no halo (CLARITY_EPS). Only the light changes: the colour's ratios stay.
+    clarity 0 returns lin itself, untouched."""
+    amount = float(look.get("clarity", 0))
+    if amount == 0:
+        return lin
+    sigma = float(look.get("clarity_radius", 25)) * scale
+    i = np.log2(np.maximum(lin @ LUM, np.float32(CLARITY_FLOOR))).astype(np.float32)
+    mean = cv2.GaussianBlur(i, (0, 0), sigma)
+    var = np.maximum(cv2.GaussianBlur(i * i, (0, 0), sigma) - mean * mean, 0)
+    a = var / (var + np.float32(CLARITY_EPS))
+    b = mean - a * mean
+    base = cv2.GaussianBlur(a, (0, 0), sigma) * i + cv2.GaussianBlur(b, (0, 0), sigma)
+    t = lin_to_srgb(np.exp2(base)).astype(np.float32)
+    weight = 4 * t * (1 - t)
+    return (lin * np.exp2(np.float32(amount) * weight * (i - base))[..., None]).astype(np.float32)
 
 
 def edge_taps(blur, shape):
@@ -404,6 +482,9 @@ def print_light(lin, look, seed):
         halo = cv2.GaussianBlur(src, (0, 0), look.get("diffusion_radius", 20) * scale)
         lin = lin + np.float32(look["diffusion"]) * (halo - src)
 
+    # 1c. clarity: midtone local contrast, on the light as the lens left it (before the vignette and halation)
+    lin = clarity(lin, look, scale)
+
     # 1b. vignette: the lens' light falloff towards the corners, on the light itself (before the film responds)
     if look.get("vignette", 0) > 0:
         lin = lin * vignette_mask((hgt, wid), look)[..., None]
@@ -418,14 +499,15 @@ def print_light(lin, look, seed):
     # 3. white balance in linear light
     lin = lin * np.array(look["wb"], np.float32)
 
+    # 4. colour: the colour mixer (a colour look), then the mono mix or the overall saturation
+    if not look["mono"]:
+        lin = colour_mix(lin, look)
     x = lin_to_srgb(lin).astype(np.float32)
-
-    # 4. colour: mono mix or hue-selective mute
     if look["mono"]:
         m = x @ np.array(look["mono_mix"], np.float32)
         x = np.repeat(m[..., None], 3, axis=2)
     else:
-        x = hue_adjust(x, look)
+        x = saturate(x, look["sat"])
 
     # 5. tone curve (lifted blacks, rolled-off whites = print paper, not a monitor)
     x = tone_curve(np.clip(x, 0, 1), look["curve"])

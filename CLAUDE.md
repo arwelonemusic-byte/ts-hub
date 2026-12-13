@@ -393,7 +393,38 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   `koket.look.*` RU labels in `i18n.ts`. A B&W look's `mono_mix` only shows on colour samples in the builder: the
   game bakes the orange mix (.34/.56/.10) into every B&W negative, so B&W stocks differ after the mix (curve, tint,
   optics, grain). Stocks so far: Portret 400 `portra`, Zoloto 200 `gold`, Khrom 100 `chrome`, Pan 400 `trix`,
-  Tuman 400 `kino` (Туман; ORWO N74 / Berlin Kino through a soft-focus filter, cool shadows).
+  Tuman 400 `kino` (Туман; ORWO N74 / Berlin Kino through a soft-focus filter, cool shadows), Kosmos 200 `kosmos`
+  (Космос, the user's own look built in the Film Builder, 2026-12-13: warm and rich (the user's words), glowing skin,
+  deep blue skies, heavy vignette; its roll is in the addon since the same day; the look's id was `test_2` while it
+  was built).
+  **Colour mixer** (user request 2026-12-13, "like Lightroom's HSL"; idea taken from an Explore artifact, the
+  "Vignette" photo editor, the code our own): replaced the greens/sky mutes (`green_sat` / `green_shift` / `sky_sat`
+  / `sky_shift`, two HSV bands at 105° / 210°, gone from looks.json, filmlook and the builder). `hsl_hue` (degrees)
+  / `hsl_sat` (× OKLab chroma) / `hsl_lum` (stops of light, faded out below OKLab chroma 0.015..0.08 so greys stay),
+  8 numbers each in `filmlook.HSL_COLOURS` order: red, orange, yellow, green, aqua, blue, purple, magenta at the
+  OKLab hues of sRGB red, (1, .5, 0), yellow, green, cyan, blue, (.5, 0, 1), magenta = 29 / 53 / 110 / 142 / 195 /
+  264 / 294 / 328. Between two neighbouring colours a pixel gets a smoothstep blend of their settings (weights sum to
+  1). `filmlook.colour_mix`, step 4, on linear light after the white balance (hue turn and chroma scale at the same
+  OKLab L, then light × 2^lum, which keeps hue and chroma-for-lightness; below-black channels pulled to their own
+  Rec.709 grey); a neutral mixer is skipped, so prints with it are byte-identical to the old ones. The overall `sat`
+  stays OpenCV HSV (`filmlook.saturate`), after the mixer. Builder: the Colour group's Hue / Saturation / Luminance
+  tabs, eight sliders with `oklch()` tracks; the GLSL `colourMix` measured 0.03 levels mean / 1–2 max against the
+  developer on five samples, including a stress look with every colour pushed hard. The four colour stocks' mixers
+  were FITTED to their old greens/sky (least squares in OKLab on 250k pixels of 120 game negatives + an sRGB grid):
+  old vs new full prints, grain off, 30 negatives: ΔE·100 (OKLab) mean 0.13 portra / 0.13 gold / 0.32 chrome / 0.27
+  test, p99 ≤ 1.9. koket-darkroom's develop/ copy needs `filmlook.py` and `looks.json` together (the old filmlook
+  can't read the new looks: no `green_sat`).
+  **Clarity** (user request 2026-12-13, Lightroom's): `clarity` (−1..1 in the builder, 0 = off, skipped) /
+  `clarity_radius` (px at 1500 px long side, default 25), filmlook step 1c (after diffusion, before the vignette,
+  `filmlook.clarity`). Log2 luminance against a base layer from a SELF-GUIDED filter (He et al., Gaussian windows of
+  the radius, `CLARITY_EPS` 0.1 stops²): light × 2^(clarity · 4t(1−t) · (log2 Y − base)), t = the base's sRGB value,
+  so midtones only and the colour's ratios kept. Chosen on game photos: a plain Gaussian base haloed roofs against the
+  sky and the bunker slit's edge, eps 0.5 a little, 0.02..0.1 not. Builder: `FRAG_CSRC` → blur → `FRAG_CAB` → blur →
+  `FRAG_CMIX` (RG32F textures), the Clarity group; parity 0.03–0.05 mean / 1–2 max with clarity −1..+1, radius
+  10..80, colour and B&W. Every stock shipped at 0 (prints unchanged).
+  **New** (user request 2026-12-13): the Stocks header's New button makes a stock from scratch (`VANILLA_LOOK` in
+  builder.js: identity curve, every step off or neutral; prints the plain positive within 1 level). "No look" (`none`)
+  is NOT that: it is the developer's fallback for unknown looks, with softness 0.55 and grain 0.03.
   **Lens filters** (red / yellow / green screw-on camera attachments, 2026-12-05) are baked into the negative by the
   game too: the shot info carries `filter=<id>;ft=R:G:B` (transmission in ‰), B&W mix becomes m·T/Σ(m·T), colour
   gets T/luma(T) in linear light (a red filter on colour film = a red photo). The hub only DISPLAYS it: `develop.py`
@@ -475,6 +506,24 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   id and older negatives without the key (the game's blur baked in) get none. A new lens = its profile in lens.json
   (deployed) when the game writes its id. Helios default fitted to the old in-game landscape profile on a
   brick-wall test: amount 0.016, radius 0.33, smoothness 0.59 (+~0.5 s per 2400 px print).
+  **As a desktop app** (2026-12-13, user request): the same page is published as the user's Claude artifact "Film
+  Builder · KOKET" (https://claude.ai/artifact/UCnreRp2bWy1w8fJakUs8Z, slug `dc4c2f5d-cf52-432a-b9ac-f1e2a1d67c86`,
+  private; capabilities `desktop` + `ui: {claims: "all"}`), which the user installs from the Claude desktop app
+  ("Install as app"). An artifact can't call a local server, so `builder/bridge.js` (with the `full-access`
+  permission, named in index.html's `claude-artifacts-manifest` tag) starts `python -I -u builder.py --stdio` itself
+  and gives builder.js a fetch() over that process: one JSON request / reply per line, bytes as base64, the same
+  `api_` methods (`StdioExchange`), replies byte-identical to the web server's (tested 2026-12-13: looks, samples,
+  thumbs, 8 MB pixels, both renders, upload, a save, 12 at once). Served by builder.py the page's token is real and
+  bridge.js does nothing, so one index.html serves both. The app's start screen asks for the permission, then starts
+  the helper; Setup (in the header) holds Python, the develop folder and extra sample folders (its localStorage;
+  defaults: `python`, this repo's develop folder, ts-props-toys' `edge_blur_test`). In the app: thumbnails load when
+  scrolled into view; `prompt` / `confirm` are refused in artifacts, so Duplicate and Delete ask in the page (`ask()`,
+  both modes); no beforeunload guard (it would hold the window open silently). **Windows trap:** the helper's main
+  thread blocks reading the stdin pipe, and a DLL loading in a worker (scipy, imported lazily by the first exact print)
+  queries the standard handles and waited behind that read forever; `private_stdin()` reads a duplicate of the pipe
+  and points standard input at NUL. To update the app after changing the page: copy `builder/index.html`,
+  `builder.css`, `builder.js`, `bridge.js` into a folder the Claude session may read, `publish_files` with the slug
+  and its live version; the installed app picks the new version up (a new version asks for the permission again).
 - **Briefings are sections** (`Briefing.sections`, plus optional `sides` for За кого / Против кого), as authors write
   them in the catalogue. A section body is plain text: blank lines split paragraphs, "- " lines are list items, and
   list items under «Задачи» get the numbered badges.

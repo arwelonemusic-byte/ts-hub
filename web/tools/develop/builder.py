@@ -2,6 +2,9 @@
 
 Usage: python -I web/tools/develop/builder.py [--port 8790] [--no-browser] [--samples DIR ...]
 (--port is the first port tried: when another app holds it, the next free one is used and printed.)
+       python -I -u web/tools/develop/builder.py --stdio [--samples DIR ...]
+(no web server: the Film Builder desktop app, a Claude artifact installed as an app, starts this itself and talks to
+it over stdin / stdout; builder/bridge.js is its side.)
 
 Serves the editor (builder/) on http://127.0.0.1:<port>/ for this machine only. Sample negatives come from the game's
 and Workbench's TS_Photos folders (plus any --samples folder, or JPEGs dropped on the page); a JPEG without KOKET shot
@@ -18,6 +21,8 @@ key (preview and Exact print only). The page places the dust itself (filmlook.du
 numbers), from each sample's seed (develop.seed_of).
 """
 import argparse
+import base64
+import concurrent.futures
 import hashlib
 import http.server
 import io
@@ -29,6 +34,7 @@ import socket
 import sys
 import threading
 import time
+import types
 import urllib.parse
 import webbrowser
 
@@ -44,6 +50,7 @@ import filmlook  # noqa: E402
 STATIC = os.path.join(HERE, "builder")
 STATIC_FILES = {"/": ("index.html", "text/html; charset=utf-8"),
                 "/builder.js": ("builder.js", "text/javascript; charset=utf-8"),
+                "/bridge.js": ("bridge.js", "text/javascript; charset=utf-8"),
                 "/builder.css": ("builder.css", "text/css; charset=utf-8")}
 DOCS = os.path.join(os.path.expanduser("~"), "Documents", "My Games")
 DEFAULT_SAMPLE_DIRS = [("Game", os.path.join(DOCS, "ArmaReforger", "profile", "TS_Photos")),
@@ -55,12 +62,15 @@ LOOK_ID = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 LENS_ID = LOOK_ID  # the shot info's lens= value (helios44); never filmlook.NO_LENS
 
 # Look fields the editor may set: number fields with their sane range, 3-vectors with theirs.
-NUMBERS = {"sat": (0, 3), "green_sat": (0, 3), "green_shift": (-90, 90), "sky_sat": (0, 3), "sky_shift": (-90, 90),
-           "halation": (0, 2), "soft": (0, 5), "diffusion": (0, 1), "diffusion_radius": (1, 80),
-           "diffusion_threshold": (0, 0.95), "vignette": (0, 1), "vignette_radius": (0, 3),
+NUMBERS = {"sat": (0, 3), "halation": (0, 2), "soft": (0, 5), "clarity": (-2, 2), "clarity_radius": (1, 150),
+           "diffusion": (0, 1), "diffusion_radius": (1, 80), "diffusion_threshold": (0, 0.95), "vignette": (0, 1), "vignette_radius": (0, 3),
            "vignette_smoothness": (0, 3), "grain": (0, 0.3), "grain_size": (0.1, 5), "chroma_grain": (0, 1),
            "grain_floor": (0, 1), "grain_center": (0, 1), "grain_width": (0.05, 2)}
+# Number fields a page from before them may not send, at the values the developer assumes without them
+NUMBER_DEFAULTS = {"clarity": 0, "clarity_radius": 25}
 VECTORS = {"wb": (0.5, 2), "shadow_tint": (-0.3, 0.3), "highlight_tint": (-0.3, 0.3), "mono_mix": (-1, 2)}
+# The colour mixer: one number per colour (filmlook.HSL_COLOURS), neutral when a look lacks the field
+MIXER = {"hsl_hue": (-90, 90), "hsl_sat": (0, 3), "hsl_lum": (-3, 3)}
 # A lens' edge blur (lens.json): its fields with their sane range
 EDGE_NUMBERS = {"amount": (0, 0.2), "radius": (0, 1.5), "smoothness": (0, 1.5)}
 FLASH_ID = LOOK_ID  # the shot info's flash= value (fe15u)
@@ -211,8 +221,15 @@ def check_look(look):
         if not (isinstance(v, list) and len(v) == 3 and all(isinstance(c, (int, float)) and lo <= c <= hi for c in v)):
             raise ValueError(f"{field}: three numbers in {lo}..{hi} expected")
         out[field] = list(v)
+    count = len(filmlook.HSL_COLOURS)
+    for field, (lo, hi) in MIXER.items():
+        v = look.get(field, filmlook.HSL_NEUTRAL[field])
+        if not (isinstance(v, list) and len(v) == count
+                and all(isinstance(c, (int, float)) and not isinstance(c, bool) and lo <= c <= hi for c in v)):
+            raise ValueError(f"{field}: {count} numbers in {lo}..{hi} expected")
+        out[field] = list(v)
     for field, (lo, hi) in NUMBERS.items():
-        v = look.get(field)
+        v = look.get(field, NUMBER_DEFAULTS.get(field))
         if not (isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi):
             raise ValueError(f"{field}: a number in {lo}..{hi} expected")
         out[field] = v
@@ -476,6 +493,98 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send(200, buf.getvalue(), content_type, {"X-Render-Ms": str(ms)})
 
 
+class StdioExchange(Handler):
+    """One request from the Film Builder desktop app (--stdio), handled by the same api_ methods as an HTTP one. The
+    pipe is the app's own, so there is no host or token check. Bodies travel as text, or base64 for bytes."""
+
+    def __init__(self, server, req):  # not a socket: BaseHTTPRequestHandler's own __init__ is never run
+        self.server = server
+        self.req = req
+        self.path = str(req.get("path", ""))
+        self.headers = {}
+        self.reply = None
+
+    def allowed_host(self):
+        return True
+
+    def authorised(self, query):
+        return True
+
+    def read_body(self, limit):
+        if "b64" in self.req:
+            data = base64.b64decode(self.req["b64"])
+        else:
+            data = str(self.req.get("body", "")).encode("utf-8")
+        if len(data) > limit:
+            raise ValueError("too big")
+        return data
+
+    def send(self, status, body=b"", content_type="application/json", headers=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        elif isinstance(body, str):
+            body = body.encode("utf-8")
+        self.reply = {"status": status, "type": content_type, "headers": headers or {}}
+        if content_type.startswith("application/json"):
+            self.reply["text"] = body.decode("utf-8")
+        else:
+            self.reply["b64"] = base64.b64encode(body).decode("ascii")
+
+
+def private_stdin():
+    """The app's pipe, read through a handle of our own, with the process' standard input turned to NUL. On Windows a
+    thread blocked reading a pipe holds up every other use of that pipe, and a DLL loading in another thread asks the
+    standard handles about themselves as it starts: the first exact print (scipy, imported lazily) waited behind the
+    read for good."""
+    fd = os.dup(0)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+    if sys.platform == "win32":
+        import ctypes
+        import msvcrt
+        ctypes.windll.kernel32.SetStdHandle(-10, msvcrt.get_osfhandle(0))  # STD_INPUT_HANDLE
+    sys.stdin = open(os.devnull, encoding="utf-8")
+    return open(fd, encoding="utf-8")
+
+
+def serve_stdio(folders):
+    """The desktop app's helper: one JSON request per line on stdin, one JSON reply per line on stdout (with the
+    request's id; replies may come out of order, up to 4 run at once). The first line out says it is ready."""
+    requests = private_stdin()
+    server = types.SimpleNamespace(samples=Samples(folders), token="", server_address=("stdio", 0))
+    lock = threading.Lock()
+
+    def write(obj):
+        line = json.dumps(obj, ensure_ascii=True) + "\n"  # ASCII: no code page can garble it
+        with lock:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+
+    def handle(req):
+        try:
+            exchange = StdioExchange(server, req)
+            exchange.route(str(req.get("method", "GET")).upper())
+            reply = exchange.reply or {"status": 500, "type": "application/json", "text": '{"error": "no reply"}'}
+        except Exception as e:  # the helper stays up whatever one request does
+            reply = {"status": 500, "type": "application/json", "text": json.dumps({"error": f"{type(e).__name__}: {e}"})}
+        reply["id"] = req.get("id")
+        write(reply)
+
+    write({"ready": True, "looks": filmlook.LOOKS_FILE, "python": sys.version.split()[0],
+           "folders": [{"label": label, "path": path, "exists": os.path.isdir(path)} for label, path in folders]})
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for line in requests:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+            except ValueError:
+                continue
+            pool.submit(handle, req)
+
+
 class Server(http.server.ThreadingHTTPServer):
     # http.server binds with SO_REUSEADDR, which on Windows lets a second server bind a port another app already
     # listens on, and the two then share its connections. Bind exclusively instead, so a busy port fails to bind.
@@ -518,9 +627,13 @@ def main():
     parser.add_argument("--port", type=int, default=8790, help="first port to try; the next free one is used if taken")
     parser.add_argument("--no-browser", action="store_true", help="don't open the page")
     parser.add_argument("--samples", action="append", default=[], metavar="DIR", help="another folder of negatives")
+    parser.add_argument("--stdio", action="store_true",
+                        help="no web server: answer the Film Builder desktop app over stdin / stdout (builder/bridge.js)")
     args = parser.parse_args()
 
     folders = DEFAULT_SAMPLE_DIRS + [(os.path.basename(os.path.normpath(d)) or d, os.path.abspath(d)) for d in args.samples]
+    if args.stdio:
+        return serve_stdio(folders)
     server = open_server(args.port)
     server.token = secrets.token_urlsafe(24)
     server.samples = Samples(folders)
