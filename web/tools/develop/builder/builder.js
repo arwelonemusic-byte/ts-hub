@@ -1267,7 +1267,11 @@ const S = {
   flashesSaved: null, // ... as in flash.json
   flashId: "",        // the flash the Flash panel shows: the sample's, else the one shown last
   flashTry: false,    // also show the shown flash's dust on negatives without the flash key (preview only)
+  versions: {},       // looks / lens / flash → the fingerprint of the file as this page loaded or last saved it
+  leaving: false,     // reloading on purpose: no unsaved-changes question
 };
+// The files a save writes, by the name the server's fingerprints use
+const SAVED_FILES = { looks: "looks.json", lens: "lens.json", flash: "flash.json" };
 let engine = null;
 let curve = null;
 let showers = []; // refreshers of the parameter panel's controls
@@ -1468,17 +1472,42 @@ function unsavedIds() {
   return ids;
 }
 
+/**
+ * The files this save would write that changed on disk since the page loaded them (saved from another Film Builder
+ * window or the app, or edited by hand). Saving over them would undo those changes, since the page writes every
+ * stock it holds: the user is asked to reload instead. True when the save may go ahead.
+ */
+async function freshForSave(names) {
+  const now = await (await api("/api/versions")).json();
+  const stale = names.filter((n) => now[n] !== S.versions[n]).map((n) => SAVED_FILES[n]);
+  if (!stale.length) return true;
+  const list = stale.length === 1 ? stale[0] : `${stale.slice(0, -1).join(", ")} and ${stale.at(-1)}`;
+  status(`Not saved: ${list} changed on disk since this page loaded ${stale.length === 1 ? "it" : "them"}.`, true);
+  const reload = await ask(`${list} changed on disk since this page loaded ${stale.length === 1 ? "it" : "them"}: `
+    + "saved from another Film Builder window or the app, or edited by hand. Saving now would undo those changes.\n\n"
+    + "Reload the page to get the files as they are now? Your unsaved changes here are lost; to keep some, note "
+    + "them down first and press Cancel.", { ok: "Reload" });
+  if (reload) {
+    S.leaving = true;
+    location.reload();
+  }
+  return false;
+}
+
 async function save() {
   commit();
   const looks = {};
   for (const id of S.order) looks[id] = S.work[id];
   try {
+    const names = ["looks", ...(lensDirty() ? ["lens"] : []), ...(flashDirty() ? ["flash"] : [])];
+    if (!(await freshForSave(names))) return;
     const res = await api("/api/looks", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ looks }),
+      body: JSON.stringify({ looks, version: S.versions.looks }),
     });
     const data = await res.json();
+    S.versions.looks = data.version;
     S.saved = withDefaults(clone(data.looks));
     for (const id of S.order) {
       S.work[id] = clone(data.looks[id]);
@@ -1489,9 +1518,10 @@ async function save() {
       const lres = await api("/api/lens", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lenses: S.lenses }),
+        body: JSON.stringify({ lenses: S.lenses, version: S.versions.lens }),
       });
       const ldata = await lres.json();
+      S.versions.lens = ldata.version;
       S.lensesSaved = clone(ldata.lenses);
       S.lenses = clone(ldata.lenses);
       lensNote = ", the lens to lens.json";
@@ -1500,9 +1530,10 @@ async function save() {
       const fres = await api("/api/flash", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ flashes: S.flashes }),
+        body: JSON.stringify({ flashes: S.flashes, version: S.versions.flash }),
       });
       const fdata = await fres.json();
+      S.versions.flash = fdata.version;
       S.flashesSaved = clone(fdata.flashes);
       S.flashes = clone(fdata.flashes);
       lensNote += ", the flash to flash.json";
@@ -2591,7 +2622,7 @@ function wire() {
   if (!BRIDGE) {
     addEventListener("beforeunload", (e) => {
       commit();
-      if (unsavedIds().size || lensDirty() || flashDirty()) e.preventDefault();
+      if (!S.leaving && (unsavedIds().size || lensDirty() || flashDirty())) e.preventDefault();
     });
   }
 }
@@ -2605,14 +2636,17 @@ async function init() {
   }
   try {
     const lensData = await (await api("/api/lens")).json();
+    S.versions.lens = lensData.version;
     S.lensesSaved = clone(lensData.lenses);
     S.lenses = clone(lensData.lenses);
     S.lensId = Object.keys(S.lenses)[0] || "";
     const flashData = await (await api("/api/flash")).json();
+    S.versions.flash = flashData.version;
     S.flashesSaved = clone(flashData.flashes);
     S.flashes = clone(flashData.flashes);
     S.flashId = Object.keys(S.flashes)[0] || "";
     const data = await (await api("/api/looks")).json();
+    S.versions.looks = data.version;
     S.saved = withDefaults(clone(data.looks));
     S.work = withDefaults(clone(data.looks));
     S.order = Object.keys(data.looks);

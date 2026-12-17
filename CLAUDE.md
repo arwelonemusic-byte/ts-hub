@@ -445,6 +445,12 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   per-frame log-normal spread (`variation`) of particles (count = floor(mean + u), at most `MAX_DUST` 2000). The
   random numbers are `hash32` (lowbias32) of the negative's seed (`develop.seed_of`, salted with `DUST_SALT`) and a
   running index: indices 0-2 for the count, 3 + 5i .. 7 + 5i for particle i whatever the settings (a count change
+  **Save check** (user request 2026-12-14, after a stale page saved Kosmos back under its old id `test_2` and dropped
+  `kosmos`): a save writes every stock the page holds, so the server refuses (409) a PUT of looks.json / lens.json /
+  flash.json whose `version` (a sha256 fingerprint the page got with the file, `builder.file_version`) isn't the
+  file's current one, or that sends none (a page from before the check). The page asks `/api/versions` first and, if
+  a file it would write changed, offers Reload (its unsaved edits are lost) or Cancel. Tested on a scratch copy, web
+  and `--stdio`.
   only adds or drops particles at the end). Plain double arithmetic, NOT numpy's RNG, so the Film Builder computes
   the same particles in JS. `blob_share` of them are out-of-focus blobs (radius log-uniform in `blob_size` × the
   short side, light up to `blob_light`, edge softened over `blob_edge` × radius, brighter towards the rim by

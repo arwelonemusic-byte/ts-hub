@@ -331,6 +331,21 @@ def check_looks(looks):
     return cleaned
 
 
+def file_version(path):
+    """A fingerprint of a file's bytes ("" when it doesn't exist). The page gets it with the file and sends it back
+    with a save: a save over a file that changed since (saved from another Film Builder window, the app, or edited by
+    hand) is refused, since the page writes every stock it holds and would silently undo those changes."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()[:16]
+    except FileNotFoundError:
+        return ""
+
+
+# The files a page saves, by the name its save requests use
+SAVED_FILES = {"looks": filmlook.LOOKS_FILE, "lens": filmlook.LENS_FILE, "flash": filmlook.FLASH_FILE}
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "FilmBuilder/1"
 
@@ -402,43 +417,66 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_PUT(self):
         self.route("PUT")
 
-    # -- API -----------------------------------------------------------------------------------------------------
-    def api_get_looks(self, query):
-        self.send(200, {"looks": filmlook.load_looks(), "file": filmlook.LOOKS_FILE})
+    def stale(self, body, name):
+        """Refuses (409) a save of SAVED_FILES[name] whose page loaded another version of the file than the one on
+        disk, or sent none (a page from before the check). True when refused."""
+        path = SAVED_FILES[name]
+        if body.get("version") == file_version(path):
+            return False
+        self.send(409, {"error": f"{os.path.basename(path)} changed on disk since this page loaded it: reload the "
+                                 "page before saving", "stale": name})
+        return True
 
-    def api_put_looks(self, query):
-        looks = check_looks(json.loads(self.read_body(4 * 1024 * 1024)).get("looks"))
-        text = filmlook.dump_looks(looks)
-        tmp = filmlook.LOOKS_FILE + ".part"
+    def write_saved(self, name, text):
+        """One of SAVED_FILES, replaced in one step (a .part file, then a rename)."""
+        path = SAVED_FILES[name]
+        tmp = path + ".part"
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
-        os.replace(tmp, filmlook.LOOKS_FILE)
+        os.replace(tmp, path)
+
+    # -- API -----------------------------------------------------------------------------------------------------
+    def api_get_versions(self, query):
+        self.send(200, {name: file_version(path) for name, path in SAVED_FILES.items()})
+
+    def api_get_looks(self, query):
+        self.send(200, {"looks": filmlook.load_looks(), "file": filmlook.LOOKS_FILE,
+                        "version": file_version(filmlook.LOOKS_FILE)})
+
+    def api_put_looks(self, query):
+        body = json.loads(self.read_body(4 * 1024 * 1024))
+        looks = check_looks(body.get("looks"))
+        if self.stale(body, "looks"):
+            return
+        self.write_saved("looks", filmlook.dump_looks(looks))
         filmlook.LOOKS = filmlook.load_looks()
-        self.send(200, {"looks": filmlook.LOOKS})
+        self.send(200, {"looks": filmlook.LOOKS, "version": file_version(filmlook.LOOKS_FILE)})
 
     def api_get_lens(self, query):
-        self.send(200, {"lenses": filmlook.load_lenses(), "file": filmlook.LENS_FILE})
+        self.send(200, {"lenses": filmlook.load_lenses(), "file": filmlook.LENS_FILE,
+                        "version": file_version(filmlook.LENS_FILE)})
 
     def api_put_lens(self, query):
-        lenses = check_lenses(json.loads(self.read_body(64 * 1024)).get("lenses"))
-        tmp = filmlook.LENS_FILE + ".part"
-        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            f.write(filmlook.dump_lenses(lenses))
-        os.replace(tmp, filmlook.LENS_FILE)
+        body = json.loads(self.read_body(64 * 1024))
+        lenses = check_lenses(body.get("lenses"))
+        if self.stale(body, "lens"):
+            return
+        self.write_saved("lens", filmlook.dump_lenses(lenses))
         filmlook.LENSES = filmlook.load_lenses()
-        self.send(200, {"lenses": filmlook.LENSES})
+        self.send(200, {"lenses": filmlook.LENSES, "version": file_version(filmlook.LENS_FILE)})
 
     def api_get_flash(self, query):
-        self.send(200, {"flashes": filmlook.load_flashes(), "file": filmlook.FLASH_FILE})
+        self.send(200, {"flashes": filmlook.load_flashes(), "file": filmlook.FLASH_FILE,
+                        "version": file_version(filmlook.FLASH_FILE)})
 
     def api_put_flash(self, query):
-        flashes = check_flashes(json.loads(self.read_body(64 * 1024)).get("flashes"))
-        tmp = filmlook.FLASH_FILE + ".part"
-        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            f.write(filmlook.dump_flashes(flashes))
-        os.replace(tmp, filmlook.FLASH_FILE)
+        body = json.loads(self.read_body(64 * 1024))
+        flashes = check_flashes(body.get("flashes"))
+        if self.stale(body, "flash"):
+            return
+        self.write_saved("flash", filmlook.dump_flashes(flashes))
         filmlook.FLASHES = filmlook.load_flashes()
-        self.send(200, {"flashes": filmlook.FLASHES})
+        self.send(200, {"flashes": filmlook.FLASHES, "version": file_version(filmlook.FLASH_FILE)})
 
     def api_get_samples(self, query):
         self.send(200, {"samples": self.server.samples.scan(),
