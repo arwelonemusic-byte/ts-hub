@@ -6,7 +6,9 @@
 -- 'photo' (both: «Я приду!» instead of slots, no plan, no stats, out of the Миссии catalog).
 ALTER TABLE missions ADD COLUMN kind TEXT NOT NULL DEFAULT 'op' CHECK (kind IN ('op', 'training', 'photo'));
 UPDATE missions SET kind = 'training' WHERE training;
-ALTER TABLE missions DROP COLUMN training;
+-- The training column stays for now: deploy-hub.sh migrates before it builds, and the server still running the old
+-- code reads it until the restart. Nothing reads it any more; a later migration drops it (DROP COLUMN IF EXISTS: a dev
+-- database that ran an earlier copy of this file has already lost it).
 
 -- Hearts on a photo event's photos: every member has 3 per game, at most one per photo (their own included), taken
 -- back by clicking again. A photo is named by the upload it was developed from ("<UTC day>/<file>.jpg", the first one

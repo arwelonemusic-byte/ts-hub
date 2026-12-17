@@ -232,7 +232,8 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   useActionState keeps the action it started with.
 - **«Фотоклуб Кокет»** (user request and decisions 2026-12-17; migration 015): photo events with the KOKET camera, a
   custom mission with no AI and no shooting. `missions.kind` ('op' | 'training' | 'photo', `lib/missionKind.ts`)
-  replaced the training flag; ask `isOp(m)` where trainings and photo events behave alike (no slots: «Я приду!»; no
+  replaced the training flag (the `training` column stays, unread, so the server still running the old code keeps
+  working while a deploy builds; drop it with `DROP COLUMN IF EXISTS` in a later migration); ask `isOp(m)` where trainings and photo events behave alike (no slots: «Я приду!»; no
   plan or Markers.layer; `stats = NULL`; out of the catalog, admins at `?photo=1`), and `kickerKey(m)` for the label
   («Фотоклуб Кокет» on the hero, the feed chip, the schedule picker; Discord «Что | Фотоклуб Кокет: <name>», «Итоги
   фотоклуба»). Unlike a training it keeps the Workshop button (players download the mission). The briefing has no
