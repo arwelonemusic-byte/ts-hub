@@ -28,7 +28,7 @@ const EMPTY: MissionDraft = {
   planning: true,
   markersLayer: null,
   squads: [],
-  training: false,
+  kind: "op",
 };
 
 export interface EditorTarget {
@@ -195,8 +195,8 @@ export function MissionEditor({
         />
       )}
       {step === "slots" &&
-        (draft.training ? (
-          <p className="rounded-xl bg-inset p-4 type-body-m text-fg-secondary">{t("editor.slots.training")}</p>
+        (draft.kind !== "op" ? (
+          <p className="rounded-xl bg-inset p-4 type-body-m text-fg-secondary">{t(`editor.slots.${draft.kind}`)}</p>
         ) : (
           <div className="flex flex-col gap-5">
             <AddonFolder scenarioId={draft.scenarioId} text={t("editor.folder.slotsText")} onImport={onFolder("slots")} t={t}>

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { getHubData } from "../data";
 import { getDb } from "../db";
 import { planOpenHref, workshopUrl } from "../links";
+import { isPhotoClub, kindOf } from "../missionKind";
 import { squadsOf } from "../squads";
 import type { Mission } from "../types";
 import { DiscordError, DiscordRateLimited, discordRequest, type DiscordEmbed, type DiscordFile, type DiscordMessage } from "./api";
@@ -51,7 +52,8 @@ function missionOf(m: Mission): PostGame["mission"] {
     mapLabel: m.mapLabel,
     authors: m.authors,
     tags: m.tags,
-    sides: m.briefing?.sides ?? null,
+    // A photo event has no sides (user request 2026-12-17): no «За кого / Против кого».
+    sides: isPhotoClub(m) ? null : (m.briefing?.sides ?? null),
     briefing: m.briefing?.sections ?? [],
     coverUrl: absolute(m.coverUrl),
     workshopUrl: workshopUrl(m),
@@ -80,7 +82,7 @@ export async function postGame(eventId: string): Promise<PostGame | null> {
         ? { code: ev.plan.code, title: ev.plan.title, author: ev.plan.author, url: absolute(planOpenHref(ev.plan, ev.mission.id))! }
         : null,
       pingRoles: pingRoles(),
-      training: !!ev.mission.training,
+      kind: kindOf(ev.mission),
       rsvps: ev.rsvps.map((r) => r.name),
     };
   }
@@ -96,7 +98,7 @@ export async function postGame(eventId: string): Promise<PostGame | null> {
       plan: null,
       attended: ev.attended,
       pingRoles: pingRoles(),
-      training: !!ev.mission.training,
+      kind: kindOf(ev.mission),
       rsvps: [],
     };
   }
@@ -117,7 +119,7 @@ export async function postGame(eventId: string): Promise<PostGame | null> {
     slotCount: 0,
     plan: null,
     pingRoles: pingRoles(),
-    training: !!mission.training,
+    kind: kindOf(mission),
     rsvps: [],
   };
 }

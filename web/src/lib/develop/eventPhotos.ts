@@ -53,6 +53,11 @@ export interface PlayedGame {
 /** One developed print of a game, as the manifest keeps it. */
 export interface StoredPhoto {
   file: string;
+  /**
+   * The upload it was developed from ("<UTC day>/<photo>.jpg"; a double exposure's first): what names the photo for its
+   * hearts (photo_hearts), since a re-development can change the print's file. Missing in prints from before 2026-12-17.
+   */
+  source?: string;
   thumb: string;
   width: number;
   height: number;
@@ -233,6 +238,7 @@ async function developGame(game: PlayedGame) {
     await copyFile(path.join(job, "out", p.thumb), path.join(dir, `${hash}_t.jpg`));
     photos.push({
       file: `${hash}.jpg`,
+      source: u.key,
       thumb: `${hash}_t.jpg`,
       width: p.width,
       height: p.height,

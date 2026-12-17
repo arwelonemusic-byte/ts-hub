@@ -23,6 +23,7 @@ export default async function KoketGalleryPage({ params }: PageProps<"/koket/[to
 
   const photos: GamePhoto[] = gallery.photos.map((p) => ({
     id: `${token}-${p.file}`,
+    key: p.file,
     src: `/koket/${token}/files/${p.file}`,
     thumb: `/koket/${token}/files/${p.thumb}`,
     width: p.width,

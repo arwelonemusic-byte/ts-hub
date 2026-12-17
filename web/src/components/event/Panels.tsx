@@ -2,6 +2,7 @@ import Image from "next/image";
 import { Fragment, type ReactNode } from "react";
 import { longDate, number, shortDate } from "@/lib/format";
 import { plural, type Locale, type T } from "@/lib/i18n";
+import { isOp } from "@/lib/missionKind";
 import { squadsOf } from "@/lib/squads";
 import { planOpenHref, TRAINING_URL } from "@/lib/links";
 import type { Award, Briefing, LeaderboardEntry, Mission, MissionHistory, PastEvent, PlanRef, Slot, UpcomingEvent } from "@/lib/types";
@@ -498,8 +499,8 @@ export function MissionPanel({
   /** A played game's page (Figma 24:3241): the mission's tags instead of its GUID and scenario. The mission page shows them under the title. */
   played?: boolean;
 }) {
-  // «Для плана»: trainings have no plans, so no line at all.
-  const planning = mission.training ? null : (
+  // «Для плана»: trainings and photo events have no plans, so no line at all.
+  const planning = !isOp(mission) ? null : (
     <Fact label={t("mission.planning")}>
       {mission.planning === false ? (
         <span className="text-fg-secondary">{t("mission.noPlanning")}</span>

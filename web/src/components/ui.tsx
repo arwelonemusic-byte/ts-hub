@@ -76,7 +76,7 @@ export type IconName =
   | "arrow-right" | "arrow-right-dark" | "arrow-right-ff" | "calendar" | "check-circle" | "chevron-down" | "chevron-left" | "close"
   | "chevron-left-nav" | "chevron-right-nav" | "copy" | "discord" | "external" | "external-ff" | "external-trailing"
   | "external-dark" | "external-accent" | "map-pin" | "map-pin-muted" | "menu" | "pencil" | "plan-pending" | "play" | "play-light" | "search" | "user"
-  | "user-login" | "user-muted" | "users-muted";
+  | "user-login" | "user-muted" | "users-muted" | "heart" | "heart-filled";
 
 export function Icon({ name, className = "" }: { name: IconName; className?: string }) {
   return <Image src={`/icons/${name}.svg`} alt="" width={16} height={16} className={`shrink-0 ${className}`} />;

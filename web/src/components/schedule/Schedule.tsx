@@ -4,6 +4,7 @@ import { useActionState, useEffect, useMemo, useRef, useState, type FormEvent, t
 import { cancelGame, rescheduleGame, scheduleGame, type ScheduleState } from "@/lib/events/actions";
 import { time } from "@/lib/format";
 import { makeT, type Locale, type T } from "@/lib/i18n";
+import { isOp, kickerKey, type MissionKind } from "@/lib/missionKind";
 import { mskDayKey } from "@/lib/schedule";
 import type { Slot } from "@/lib/types";
 import { GameSlotsDialog } from "../event/GameSlotsDialog";
@@ -15,7 +16,7 @@ export interface MissionOption {
   name: string;
   mapLabel: string;
   coverUrl: string | null;
-  training?: boolean;
+  kind?: MissionKind;
 }
 
 /** Prefill for the dialog: a mission, and/or an MSK date + time. */
@@ -164,7 +165,7 @@ export function ScheduleDialog({
                 <span className="flex min-w-0 flex-col px-0.5">
                   <span className={`truncate type-label-s ${on ? "text-fg-accent" : "text-fg"}`}>{m.name}</span>
                   <span className="truncate type-caption text-fg-tertiary">
-                    {m.training ? `${t("event.kicker.training")} · ${m.mapLabel}` : m.mapLabel}
+                    {isOp(m) ? m.mapLabel : `${t(kickerKey(m))} · ${m.mapLabel}`}
                   </span>
                 </span>
               </button>

@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { getDb } from "@/lib/db";
 import { storedEventPhotos, syncEventPhotos } from "@/lib/develop/eventPhotos";
+import type { PhotoHearts } from "@/lib/photos/gallery";
+import { loadHearts } from "@/lib/photos/hearts";
 import type { GamePhoto, PastEvent } from "@/lib/types";
 import { UPLOADS_DIR } from "@/lib/uploads";
 
@@ -14,6 +17,8 @@ import { UPLOADS_DIR } from "@/lib/uploads";
 export interface PhotoData {
   /** The game's photos in the order they were taken. */
   listEventPhotos(ev: PastEvent): Promise<EventPhoto[]>;
+  /** A «Фотоклуб Кокет» game's hearts per photo, and which the viewer gave (lib/photos/hearts.ts). */
+  getHearts(eventId: string, viewerDiscordId: string | null): Promise<PhotoHearts>;
 }
 
 /** A game's photo, with what the camera had on it (the page writes it on the print's back) when it's a real one. */
@@ -62,6 +67,7 @@ async function demoRoll(ev: PastEvent): Promise<GamePhoto[]> {
   return manifest.photos
     .map((p, i) => ({
       id: `demo-${i}`,
+      key: `${dir}/${p.file}`,
       src: `/uploads/${dir}/${p.file}`,
       thumb: `/uploads/${dir}/${p.thumb}`,
       width: p.width,
@@ -73,14 +79,35 @@ async function demoRoll(ev: PastEvent): Promise<GamePhoto[]> {
     .sort((a, b) => a.takenAt.localeCompare(b.takenAt));
 }
 
+/**
+ * Credits each photo to the member its in-game name is linked to on «Игроки» (player_names): their display name and
+ * avatar, so a member's several in-game names make one photographer. Unlinked names stay as the server wrote them.
+ */
+async function withMembers<P extends GamePhoto>(photos: P[]): Promise<P[]> {
+  const names = [...new Set(photos.map((p) => p.photographer))];
+  if (!names.length) return photos;
+  const rows = (await (await getDb()).query(
+    `SELECT pn.name, p.id, p.display_name, p.avatar_url FROM player_names pn JOIN players p ON p.id = pn.player_id
+      WHERE pn.name = ANY($1::text[])`,
+    [names],
+  )) as { name: string; id: string | number; display_name: string; avatar_url: string | null }[];
+  const member = new Map(rows.map((r) => [r.name, r]));
+  return photos.map((p) => {
+    const m = member.get(p.photographer);
+    return m ? { ...p, photographer: m.display_name, photographerId: String(m.id), avatarUrl: m.avatar_url } : p;
+  });
+}
+
 export const photoData: PhotoData = {
+  getHearts: loadHearts,
   async listEventPhotos(ev) {
     // A recorded game looks for photos that arrived late (or not yet developed) in the background.
     if (ev.replayCodes.length) void syncEventPhotos({ id: ev.id, startedAt: ev.startedAt, endedAt: ev.endedAt });
     const stored = await storedEventPhotos(ev.id);
-    if (!stored.length) return DEMO ? demoRoll(ev) : [];
-    return stored.map((p) => ({
+    if (!stored.length) return DEMO ? withMembers(await demoRoll(ev)) : [];
+    return withMembers(stored.map((p) => ({
       id: `${ev.id}-${p.file}`,
+      key: p.source ?? p.file,
       src: p.src,
       thumb: p.thumbSrc,
       width: p.width,
@@ -90,6 +117,6 @@ export const photoData: PhotoData = {
       frame: p.exposure || undefined,
       roll: p.roll || undefined,
       gear: { stock: p.stock, look: p.look, filter: p.filter, flash: p.flash, exposures: p.exposures },
-    }));
+    })));
   },
 };

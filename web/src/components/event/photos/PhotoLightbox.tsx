@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 import { time } from "@/lib/format";
 import type { Locale, T } from "@/lib/i18n";
 import type { GamePhoto } from "@/lib/types";
@@ -66,6 +66,7 @@ export function PhotoLightbox({
   missionName,
   locale,
   t,
+  extra,
 }: {
   photos: GamePhoto[];
   index: number;
@@ -74,6 +75,8 @@ export function PhotoLightbox({
   missionName: string;
   locale: Locale;
   t: T;
+  /** More controls beside «Скачать» for the photo shown (a photo event's heart). */
+  extra?: (photo: GamePhoto) => ReactNode;
 }) {
   const photo = photos[index];
   const [flipped, setFlipped] = useState(false);
@@ -306,6 +309,7 @@ export function PhotoLightbox({
         <button type="button" onClick={download} disabled={saving} className={buttonClass("secondary", "m")}>
           {t("photos.download")}
         </button>
+        {extra?.(photo)}
         {/* When it was taken; a phone has no room for it (the back says it too). */}
         {!narrow && (
           <span className="min-w-20 type-label-m text-fg-secondary tabular-nums" lang={locale}>

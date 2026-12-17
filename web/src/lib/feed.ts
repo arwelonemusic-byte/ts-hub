@@ -6,10 +6,11 @@
 import { getHubData } from "@/lib/data";
 import { minutesBetween } from "@/lib/format";
 import { replayUrl } from "@/lib/links";
+import { isPhotoClub } from "@/lib/missionKind";
 import { addMonths, monthOf, monthStart, mskDayKey, usualSlotsFrom, type MonthKey } from "@/lib/schedule";
 import type { ISODate, Mission } from "@/lib/types";
 
-type CardMission = Pick<Mission, "name" | "mapLabel" | "coverUrl" | "authors" | "training">;
+type CardMission = Pick<Mission, "name" | "mapLabel" | "coverUrl" | "authors" | "kind">;
 
 export type FeedItem =
   | {
@@ -21,7 +22,7 @@ export type FeedItem =
       max: number;
       /** «Я приду!» count, for a game without slots (max 0). */
       rsvps: number;
-      /** The viewer pressed «Я приду!» (a training's card offers «Не приду» then). */
+      /** The viewer pressed «Я приду!» (a training's or photo event's card offers «Не приду» then). */
       coming: boolean;
       planReady: boolean;
     }
@@ -78,7 +79,7 @@ const card = (m: Mission): CardMission => ({
   mapLabel: m.mapLabel,
   coverUrl: m.coverUrl,
   authors: m.authors,
-  ...(m.training ? { training: true } : {}),
+  ...(m.kind ? { kind: m.kind } : {}),
 });
 
 /** Months `from`..`to` inclusive, each with its items in time order. */
@@ -111,7 +112,8 @@ export async function getFeedMonths(from: MonthKey, to: MonthKey, meta: FeedMeta
           mission: card(e.mission),
           attended: e.attended,
           durationMin: minutesBetween(e.startedAt, e.endedAt),
-          replayHref: e.replayCodes[0] ? replayUrl(e.replayCodes[0], e) : null,
+          // A photo event's recording only finds its photos and who came: no replay (user request 2026-12-17).
+          replayHref: e.replayCodes[0] && !isPhotoClub(e.mission) ? replayUrl(e.replayCodes[0], e) : null,
         },
   );
 

@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { getHubData } from "@/lib/data";
+import { isOp } from "@/lib/missionKind";
 import { newMissionPlan, resolvePlans } from "@/lib/plans";
 import { plannerLink } from "@/lib/plans/planner";
 import { getPlanRecord, type PlanRecord } from "@/lib/plans/store";
@@ -58,7 +59,7 @@ export async function POST(req: NextRequest) {
   if (!mission) return back("/missions");
   const viewer = await getViewer();
   if (!viewer) return back("/api/auth/login");
-  if (mission.planning === false || mission.training) return back(`/missions/${mission.id}`);
+  if (mission.planning === false || !isOp(mission)) return back(`/missions/${mission.id}`);
   const rec = await newMissionPlan(viewer, mission.id);
   return Response.redirect(plannerLink({ missionId: mission.id, key: rec.key }), 303);
 }

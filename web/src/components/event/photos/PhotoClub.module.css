@@ -1,0 +1,71 @@
+/*
+ * «Фотоклуб Кокет»: the prints lie side by side (not in the roll's pile), each a little turned, so every one shows
+ * whole with its heart under it. Picked up on hover like the roll's.
+ */
+.grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 28px 24px;
+  /* Room for the tilted corners and a lifted print. */
+  padding: 8px 4px 0;
+}
+
+.top {
+  justify-content: center;
+}
+
+.cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.cell:hover,
+.cell:focus-within {
+  z-index: 10;
+}
+
+.item {
+  --tilt: 0deg;
+  display: block;
+  border-radius: 2px;
+  cursor: zoom-in;
+  transform: rotate(var(--tilt));
+  filter: drop-shadow(0 4px 6px rgb(0 0 0 / 0.55)) drop-shadow(0 1px 1px rgb(0 0 0 / 0.4));
+  transition:
+    transform 0.25s cubic-bezier(0.2, 0.7, 0.2, 1),
+    filter 0.25s ease;
+}
+
+.item:hover,
+.item:focus-visible {
+  transform: translateY(-6px) rotate(0deg) scale(1.06);
+  filter: drop-shadow(0 14px 16px rgb(0 0 0 / 0.6)) drop-shadow(0 2px 3px rgb(0 0 0 / 0.4));
+}
+
+.item:focus-visible {
+  outline: 2px solid var(--ts-color-border-accent);
+  outline-offset: 3px;
+}
+
+.item:hover .print,
+.item:focus-visible .print {
+  --glare: 0.6;
+}
+
+/* The place in the top: a round badge on the print's corner. */
+.rank {
+  position: absolute;
+  top: -10px;
+  left: -10px;
+  z-index: 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item {
+    transition: none;
+  }
+}

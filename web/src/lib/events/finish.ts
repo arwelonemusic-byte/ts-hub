@@ -5,6 +5,7 @@ import { getHubData } from "../data";
 import { getDb } from "../db";
 import { syncEventPhotos } from "../develop/eventPhotos";
 import { refreshAnnouncement } from "../discord/post";
+import type { MissionKind } from "../missionKind";
 import { playerIdOf } from "../players";
 import { suggest, type ReplayMatch } from "../replays/match";
 import { fetchReplay, listRecentReplays } from "../replays/planner";
@@ -31,11 +32,11 @@ export interface ReplayCandidate extends ReplayMatch {
 /** A game the viewer may finish (scheduled, started: event admins) or recompute (played: full admins only). */
 async function finishable(
   eventId: string,
-): Promise<{ id: string; missionId: string; status: string; startsAt: string; planCode: string | null; training: boolean } | FinishError> {
+): Promise<{ id: string; missionId: string; status: string; startsAt: string; planCode: string | null; kind: MissionKind } | FinishError> {
   const viewer = await getViewer();
   if (!viewer?.isEventAdmin) return "forbidden";
   const [ev] = (await (await getDb()).query(
-    "SELECT e.id, e.mission_id, e.status, e.starts_at, e.plan_code, m.training FROM events e JOIN missions m ON m.id = e.mission_id WHERE e.id = $1",
+    "SELECT e.id, e.mission_id, e.status, e.starts_at, e.plan_code, m.kind FROM events e JOIN missions m ON m.id = e.mission_id WHERE e.id = $1",
     [eventId],
   )) as {
     id: string;
@@ -43,14 +44,14 @@ async function finishable(
     status: string;
     starts_at: string | Date;
     plan_code: string | null;
-    training: boolean;
+    kind: MissionKind;
   }[];
   if (!ev || ev.status === "cancelled") return "invalid";
   // Recomputing an already-played game replaces historical stats, attendance and replays: full admins only.
   if (ev.status === "played" && !viewer.isAdmin) return "forbidden";
   const startsAt = new Date(ev.starts_at).toISOString();
   if (ev.status === "scheduled" && Date.parse(startsAt) > Date.now()) return "notYet";
-  return { id: ev.id, missionId: ev.mission_id, status: ev.status, startsAt, planCode: ev.plan_code, training: ev.training };
+  return { id: ev.id, missionId: ev.mission_id, status: ev.status, startsAt, planCode: ev.plan_code, kind: ev.kind };
 }
 
 /** Recordings around the game's time, newest first, with the suggested ones marked; `current` = the game's replays, if played. */
@@ -153,8 +154,9 @@ export async function finishGame(eventId: string, codes: string[]): Promise<{ er
                                        ORDER BY COALESCE(sort_order, position), position LIMIT 1), platoon_leader_id)
        WHERE id = $1`,
       // An object, not a JSON string: the driver encodes jsonb itself.
-      // A training keeps only who came (user decision 2026-10-11): no totals, rankings or awards.
-      [ev.id, new Date(r.startedAt).toISOString(), new Date(r.endedAt).toISOString(), r.planCode, ev.training ? null : r.stats, player],
+      // A training keeps only who came (user decision 2026-10-11), a photo event who came and its photos (2026-12-17):
+      // no totals, rankings, awards or bingo.
+      [ev.id, new Date(r.startedAt).toISOString(), new Date(r.endedAt).toISOString(), r.planCode, ev.kind === "op" ? r.stats : null, player],
     );
     await tx.query("DELETE FROM event_attendance WHERE event_id = $1", [ev.id]);
     for (const name of r.roster) {

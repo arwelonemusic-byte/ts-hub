@@ -31,12 +31,15 @@ import { JumpLink } from "@/components/event/Jump";
 import { EventAdminMenu } from "@/components/schedule/Schedule";
 import { FinishGameButton } from "@/components/event/FinishGameDialog";
 import { BingoPanel } from "@/components/event/BingoPanel";
+import { PhotoClub } from "@/components/event/photos/PhotoClub";
 import { PhotoRoll } from "@/components/event/photos/PhotoRoll";
 import { AnnounceButton } from "@/components/event/AnnounceButton";
 import { announcement } from "@/lib/discord/post";
 import { getComments, type Comments } from "@/lib/discord/comments";
 import { CommentsPanel } from "@/components/event/Comments";
+import { isOp, isPhotoClub, isTraining, shownBriefing } from "@/lib/missionKind";
 import { slotRoles } from "@/lib/missions";
+import type { PhotoHearts } from "@/lib/photos/gallery";
 import type { GamePhoto, MissionHistory, PastEvent, UpcomingEvent } from "@/lib/types";
 import { getViewer, type Viewer } from "@/lib/viewer";
 
@@ -47,11 +50,13 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
   const [ev, { locale, t }, viewer] = await Promise.all([data.getEvent(id, new Date()), getT(), getViewer()]);
   if (!ev) notFound();
   const now = new Date();
-  const [history, players, version, roles, announced, comments, photos] = await Promise.all([
+  // «Фотоклуб Кокет» (user request 2026-12-17): a played one's page is its photos, with hearts that stay live.
+  const photoClub = ev.status === "past" && isPhotoClub(ev.mission);
+  const [history, players, version, roles, announced, comments, photos, hearts] = await Promise.all([
     data.getMissionHistory(ev.mission.id),
     // Names for an admin's «Посадить» picker.
     ev.status === "upcoming" && viewer?.isEventAdmin ? playerNames() : null,
-    ev.status === "upcoming" ? data.getEventVersion(ev.id) : null,
+    ev.status === "upcoming" || photoClub ? data.getEventVersion(ev.id) : null,
     // Required roles for slots an admin adds («Изменить слоты»).
     ev.status === "upcoming" && viewer?.isEventAdmin ? slotRoles() : null,
     // Its Discord announcement («Анонс в Дискорд»), for an admin's link to it.
@@ -60,6 +65,7 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
     viewer?.inGuild ? getComments(ev.id) : null,
     // «Фотокарточки»: what players photographed in the game.
     ev.status === "past" ? getPhotoData().listEventPhotos(ev) : [],
+    photoClub ? getPhotoData().getHearts(ev.id, viewer?.discordId ?? null) : null,
   ]);
   // A real photo's back names its film the way /koket's prints do: «KOKET Золото 200 · со вспышкой».
   const prints: GamePhoto[] = photos.map(({ gear, ...p }) =>
@@ -71,9 +77,11 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
       <AppHeader active="events" />
       <main className="relative flex flex-col items-center gap-6 overflow-clip px-4 pb-16 pt-6 md:px-8">
         <Backdrop coverUrl={ev.mission.coverUrl} />
-        {ev.status === "upcoming" && version && <LiveRefresh url={`/api/events/${encodeURIComponent(ev.id)}/version`} version={version} />}
+        {version && <LiveRefresh url={`/api/events/${encodeURIComponent(ev.id)}/version`} version={version} />}
         {ev.status === "upcoming" ? (
           <Upcoming ev={ev} history={history} viewer={viewer} players={players} roles={roles ?? []} announced={announced} comments={comments} now={now} locale={locale} t={t} />
+        ) : photoClub && hearts ? (
+          <PlayedPhotoClub ev={ev} history={history} viewer={viewer} comments={comments} photos={prints} hearts={hearts} now={now} locale={locale} t={t} />
         ) : (
           <Played ev={ev} history={history} viewer={viewer} comments={comments} photos={prints} now={now} locale={locale} t={t} />
         )}
@@ -122,10 +130,13 @@ function Upcoming({
   // Slotting closes when the game starts; from then on the admin finishes it («Игра окончена»).
   const started = !slottingOpen(ev);
   const attached = ev.plan;
-  // No slots (a training, or a mission without a slot template): players sign up with «Я приду!».
+  // No slots (a training, a photo event, or a mission without a slot template): players sign up with «Я приду!».
   const rsvp = ev.slots.length === 0;
   const coming = !!viewer && ev.rsvps.some((r) => r.discordId === viewer.discordId);
-  const training = !!ev.mission.training;
+  // Trainings and photo events have no plan; trainings also no Workshop button (photo events are custom missions).
+  const op = isOp(ev.mission);
+  const training = isTraining(ev.mission);
+  const briefing = shownBriefing(ev.mission);
   const rsvpErrors = { closed: t("rsvp.error.closed"), forbidden: t("rsvp.error.forbidden") };
   return (
     <>
@@ -147,8 +158,8 @@ function Upcoming({
               <ProgressBar value={taken} max={ev.slots.length} />
             </HeroBox>
           )}
-          {/* Same look as a HeroBox, but it takes you to the Plan section. A training has no plan. */}
-          {!training && (
+          {/* Same look as a HeroBox, but it takes you to the Plan section. Trainings and photo events have no plan. */}
+          {op && (
             <JumpLink target="plan" className="flex min-w-0 flex-1 flex-col gap-2 rounded-lg bg-inset px-4 py-3 hover:bg-raised">
               <Eyebrow>{t("event.plan")}</Eyebrow>
               <span className="flex items-center gap-1.5 type-label-l text-fg">
@@ -224,8 +235,8 @@ function Upcoming({
       <Columns
         content={
           <>
-            {ev.mission.briefing && <BriefingPanel b={ev.mission.briefing} t={t} />}
-            {!training && (
+            {briefing && <BriefingPanel b={briefing} t={t} />}
+            {op && (
               <PlanPanel
                 ev={ev}
                 embedUrl={ev.plan ? plannerEmbedUrl({ missionId: ev.mission.id, mapKey: ev.mission.mapKey, code: ev.plan.code }) : null}
@@ -273,7 +284,7 @@ function Played({
   const used = ev.planCode
     ? (history.plans.find((p) => p.code === ev.planCode) ?? { code: ev.planCode, author: ev.planAuthor ?? ev.platoonLeader ?? "—", createdAt: ev.startsAt })
     : null;
-  const training = !!ev.mission.training;
+  const training = isTraining(ev.mission);
   // A game finished without a recording (a training played without the TS Replay mod; finished by hand) has no
   // replay, no times and no roster until someone lists who came: none of those are shown.
   const recorded = ev.replayCodes.length > 0;
@@ -359,3 +370,88 @@ function Played({
     </>
   );
 }
+
+/**
+ * A played «Фотоклуб Кокет» game (user request 2026-12-17): its photos are the page. No replay (the recording only
+ * found the photos and who came), no totals, rankings, awards, bingo or plan. «Лучшие кадры» across the page, then
+ * the photos by photographer with hearts (components/event/photos/PhotoClub.tsx).
+ */
+function PlayedPhotoClub({
+  ev,
+  history,
+  viewer,
+  comments,
+  photos,
+  hearts,
+  now,
+  locale,
+  t,
+}: {
+  ev: PastEvent;
+  history: MissionHistory;
+  viewer: Viewer | null;
+  comments: Comments | null;
+  photos: GamePhoto[];
+  hearts: PhotoHearts;
+  now: Date;
+  locale: Locale;
+  t: T;
+}) {
+  const known = ev.attendance.some((a) => a.attended);
+  const photographers = new Set(photos.map((p) => p.photographerId ?? `name:${p.photographer}`)).size;
+  const briefing = shownBriefing(ev.mission);
+  return (
+    <>
+      <Hero ev={ev} locale={locale} t={t}>
+        <div className="flex gap-3">
+          {known && (
+            <HeroBox>
+              <Eyebrow>{t("event.attended")}</Eyebrow>
+              <span className="type-heading-l text-fg">{ev.attended}</span>
+            </HeroBox>
+          )}
+          <HeroBox>
+            <Eyebrow>{t("event.photos")}</Eyebrow>
+            <span className="type-heading-l text-fg">{photos.length}</span>
+          </HeroBox>
+          <HeroBox>
+            <Eyebrow>{t("event.photographers")}</Eyebrow>
+            <span className="type-heading-l text-fg">{photographers}</span>
+          </HeroBox>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ButtonLink href={workshopUrl(ev.mission)} external>
+            {t("event.workshop")}
+            <Icon name="external-trailing" />
+          </ButtonLink>
+          {viewer?.isAdmin && <FinishGameButton eventId={ev.id} recompute locale={locale} label={t("finish.recompute")} className={buttonClass("secondary", "m")} />}
+        </div>
+      </Hero>
+      <PhotoClub
+        eventId={ev.id}
+        photos={photos}
+        hearts={hearts}
+        signedIn={!!viewer}
+        missionName={ev.mission.name}
+        locale={locale}
+        after={
+          <>
+            {briefing && (
+              <Collapsible title={t("briefing.title")} t={t}>
+                <BriefingBody b={briefing} t={t} />
+              </Collapsible>
+            )}
+            <CommentsPanel eventId={ev.id} comments={comments} viewer={viewer} now={now} locale={locale} t={t} />
+          </>
+        }
+        aside={
+          <>
+            {known && <LeaderboardsPanel ev={ev} t={t} attendanceOnly />}
+            <MissionPanel mission={ev.mission} history={history} locale={locale} t={t} played />
+          </>
+        }
+      />
+    </>
+  );
+}
+

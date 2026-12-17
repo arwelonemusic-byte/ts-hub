@@ -29,9 +29,10 @@ export function MissionCatalog({ missions, locale }: { missions: CatalogMission[
   const update = (patch: Partial<CatalogQuery>) => {
     const next = { ...query, ...patch };
     setQuery(next);
-    // The admins' archive view (?archive=1) and trainings view (?training=1) stay what they are while filtering.
+    // The admins' archive view (?archive=1), trainings view (?training=1) and photo events view (?photo=1) stay what
+    // they are while filtering.
     const params = new URLSearchParams(window.location.search);
-    const view = params.get("archive") === "1" ? "archive=1" : params.get("training") === "1" ? "training=1" : null;
+    const view = (["archive", "training", "photo"] as const).map((k) => (params.get(k) === "1" ? `${k}=1` : null)).find(Boolean) ?? null;
     const archive = !!view;
     const search = catalogSearch(next);
     window.history.replaceState(null, "", archive ? `${search || "?"}${search ? "&" : ""}${view}` : search || window.location.pathname);

@@ -25,7 +25,7 @@ export default async function EventsPage({ searchParams }: PageProps<"/events">)
   const missions = viewer?.isEventAdmin
     ? (await getHubData().listMissions())
         .filter((m) => !m.archived)
-        .map((m) => ({ id: m.id, name: m.name, mapLabel: m.mapLabel, coverUrl: m.coverUrl, training: !!m.training }))
+        .map((m) => ({ id: m.id, name: m.name, mapLabel: m.mapLabel, coverUrl: m.coverUrl, kind: m.kind }))
         .sort((a, b) => a.name.localeCompare(b.name))
     : null;
 

@@ -3,6 +3,8 @@
  * ops planner's database; the hub only stores their 6-char codes.
  */
 
+import type { MissionKind } from "./missionKind";
+
 export type ISODate = string;
 
 export interface Player {
@@ -56,10 +58,11 @@ export interface Mission {
   /** Hidden from the catalogue and the schedule dialog (a broken or retired mission); its games still show it. */
   archived?: boolean;
   /**
-   * A training (Wednesday drills): its games say «Тренировка», take «Я приду!» instead of slots, need no plan, stay out
-   * of the catalog, and «Игра окончена» keeps only who came. Its template has no slots.
+   * What its games are (lib/missionKind.ts); left out = "op". A training («Тренировка», Wednesday drills) or a photo
+   * event («Фотоклуб Кокет») takes «Я приду!» instead of slots, needs no plan, stays out of the catalog, and «Игра
+   * окончена» keeps only who came (and, for a photo event, the photos).
    */
-  training?: boolean;
+  kind?: MissionKind;
 }
 
 /** One squad of a mission's slot template — a line of the Discord bot's slot file. */
@@ -174,6 +177,8 @@ export interface FriendlyFireIncident {
  */
 export interface GamePhoto {
   id: string;
+  /** What names it for its hearts (photo_hearts.photo_key): the upload it came from, else its print's file. */
+  key: string;
   /** The processed photo, full size (/uploads/…). */
   src: string;
   /** A smaller copy for the roll. */
@@ -182,8 +187,11 @@ export interface GamePhoto {
   height: number;
   /** When the shutter was pressed; the roll runs in this order. */
   takenAt: ISODate;
-  /** The photographer's in-game name, from the server. */
+  /** The photographer's in-game name, from the server; a member's display name when the name is linked to one. */
   photographer: string;
+  /** The member the in-game name is linked to (player_names, «Игроки»); unlinked names have none. */
+  photographerId?: string;
+  avatarUrl?: string | null;
   /** The film it was shot on (KOKET stock name), printed on the back instead of the event's «TS 400». */
   film?: string;
   /** Its frame on that film and the roll's length, for the back's lab line. */

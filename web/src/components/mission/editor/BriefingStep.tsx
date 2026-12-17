@@ -88,6 +88,8 @@ export function BriefingStep({
         )}
       </AddonFolder>
 
+      {/* A photo event has no sides: its briefing only describes the event. */}
+      {draft.kind !== "photo" && (
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t("briefing.for")}>
           <TextInput value={draft.briefing.sides.for} onChange={(e) => setSide("for", e.target.value)} placeholder={t("editor.brief.forPh")} />
@@ -96,6 +98,7 @@ export function BriefingStep({
           <TextInput value={draft.briefing.sides.against} onChange={(e) => setSide("against", e.target.value)} placeholder={t("editor.brief.againstPh")} />
         </Field>
       </div>
+      )}
 
       <section className="flex flex-col gap-3">
         <div className="flex items-baseline justify-between">
@@ -138,8 +141,8 @@ export function BriefingStep({
         </button>
       </section>
 
-      {/* A training needs no plan, so no Markers.layer. */}
-      {!draft.training && (
+      {/* A training or a photo event needs no plan, so no Markers.layer. */}
+      {draft.kind === "op" && (
       <section className="flex flex-col gap-3 rounded-xl bg-inset p-4">
         <h3 className="type-label-m text-fg">Markers.layer</h3>
         <Check checked={!draft.planning} onChange={(off) => set({ planning: !off })}>

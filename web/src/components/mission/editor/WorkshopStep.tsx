@@ -4,11 +4,12 @@ import Image from "next/image";
 import Link from "next/link";
 import { useState, type KeyboardEvent } from "react";
 import type { T } from "@/lib/i18n";
+import { MISSION_KINDS, type MissionKind } from "@/lib/missionKind";
 import type { EditorOptions } from "@/lib/missions";
 import { lookupWorkshop } from "@/lib/missions/actions";
 import type { DraftAuthor, MissionDraft, WorkshopInfo } from "@/lib/missions/draft";
 import { buttonClass, Cover } from "../../ui";
-import { Check, Field, Select, TextInput, ToolButton } from "./fields";
+import { Field, Select, TextInput, ToolButton } from "./fields";
 
 /** Step 1: the Workshop link fills in the addon, its scenario, title, cover and (from its dependencies) the map. */
 export function WorkshopStep({
@@ -159,11 +160,17 @@ export function WorkshopStep({
           </div>
           <Authors authors={draft.authors} set={(authors) => set({ authors })} options={options} viewer={viewer} t={t} />
           <Tags tags={draft.tags} set={(tags) => set({ tags })} options={options} t={t} />
-          {/* A training: «Я приду!» instead of slots, no plan, out of the catalog (Mission.training). */}
-          <Check checked={draft.training} onChange={(training) => set({ training })}>
-            {t("editor.ws.training")}
-            <span className="block type-caption text-fg-tertiary">{t("editor.ws.trainingHint")}</span>
-          </Check>
+          {/* An op, a training or a photo event (Mission.kind): the last two take «Я приду!» instead of slots, have no
+              plan and stay out of the catalog. */}
+          <Field label={t("editor.ws.kind")} hint={t(`editor.ws.kind.${draft.kind}.hint`)}>
+            <Select value={draft.kind} onChange={(e) => set({ kind: e.target.value as MissionKind })}>
+              {MISSION_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {t(`editor.ws.kind.${k}`)}
+                </option>
+              ))}
+            </Select>
+          </Field>
         </>
       )}
     </div>

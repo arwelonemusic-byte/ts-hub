@@ -215,8 +215,9 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   **Dev:** `npm run dev:discord` runs `next dev` against a local stand-in for Discord's REST API
   (`scripts/discord-stand-in.mjs`, state in `.data/discord-stand-in.json`): announce, plan notices and comments work
   end to end; `POST :3099/dev/say` writes as a Discord member.
-- **Trainings and «Я приду!»** (user decisions 2026-10-11; migration 010). A mission's «Тренировка» checkbox
-  (`missions.training`, editor step 1) makes it a training: its games say «Тренировка» instead of «Operation» (hero,
+- **Trainings and «Я приду!»** (user decisions 2026-10-11; migration 010). A mission whose «Тип» is «Тренировка»
+  (`missions.kind = 'training'`, editor step 1; it was the `training` flag until migration 015 made it a kind, see
+  «Фотоклуб Кокет» below) is a training: its games say «Тренировка» instead of «Operation» (hero,
   mission page, Discord «Что | Тренировка …»), get no slots and no plan (scheduleGame copies no slot template; no
   «Нарисовать план», `/plan/open` refuses), wear a blue chip and calendar dot (`--color-training` = the friendly blue,
   `dot-training.svg`), stay out of the Миссии catalog (admins: `?training=1`, like the archive), and «Игра окончена»
@@ -229,6 +230,28 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   «Придут: N — names» with an «Я приду» button and a «👉 Записаться» link (to the page top). RSVPs count in `getEventVersion` (live
   refresh) and call `refreshAnnouncement`; a played game's «из N записались» uses them. `RsvpButton` is keyed by kind:
   useActionState keeps the action it started with.
+- **«Фотоклуб Кокет»** (user request and decisions 2026-12-17; migration 015): photo events with the KOKET camera, a
+  custom mission with no AI and no shooting. `missions.kind` ('op' | 'training' | 'photo', `lib/missionKind.ts`)
+  replaced the training flag; ask `isOp(m)` where trainings and photo events behave alike (no slots: «Я приду!»; no
+  plan or Markers.layer; `stats = NULL`; out of the catalog, admins at `?photo=1`), and `kickerKey(m)` for the label
+  («Фотоклуб Кокет» on the hero, the feed chip, the schedule picker; Discord «Что | Фотоклуб Кокет: <name>», «Итоги
+  фотоклуба»). Unlike a training it keeps the Workshop button (players download the mission). The briefing has no
+  sides: `shownBriefing(m)` drops За кого / Против кого on the pages and the Discord post (the mission keeps them),
+  and the editor hides them. The chip and calendar dot borrow the training blue until Figma has a photo colour.
+  The server still records with TS Replay (user decision): «Игра окончена» works as usual and the recording only
+  gives the photos' time window and «Кто был»; no replay button anywhere (game page, mission page, feed).
+  A played photo event's page is `PlayedPhotoClub` in `app/events/[id]/page.tsx` + `components/event/photos/PhotoClub.tsx`:
+  hero «Игроков пришло» / «Фотографий» / «Фотографов», «Лучшие кадры» across the page (the 5 photos with the most
+  hearts, ties to the one taken first, hidden until the first heart), then «Фотокарточки» grouped by photographer
+  (a name linked on «Игроки» shows the member's name and avatar and merges their names; `lib/data/photos.ts`
+  `withMembers`), prints side by side with a heart each, one lightbox in the gallery's order (with the heart too).
+  No totals, rankings, bingo, awards or plan. **Hearts** (`photo_hearts`, `lib/photos/`): anyone signed in, 3 per
+  game (`HEARTS_PER_GAME`), at most one per photo, their own photos allowed, clicking again takes it back; voting
+  never closes and counts are public. `toggleHeart` locks the event row so a third heart can't be given twice; the
+  page updates at once and `getEventVersion` includes the hearts, so LiveRefresh shows everyone else's. Signed out,
+  each heart is a link to the login. A photo is named by `GamePhoto.key`: the upload it was developed from
+  (`StoredPhoto.source`, written since 2026-12-17), since a re-development can change the print's file name; older
+  manifests fall back to the file. Not done yet: an admin «Скрыть фото», posting the top to Discord, hearts on ops.
 - **«Игроки»: in-game names → members** (`app/players`, `lib/roster/`, admins only — others get a 404 and no nav item;
   user decision 2026-10-11: matched by hand, not by players typing a code in game). Lists every name from played
   games' rosters, most recently played first, with the member it's matched to (`player_names`, migration 009: one
@@ -422,6 +445,12 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   sky and the bunker slit's edge, eps 0.5 a little, 0.02..0.1 not. Builder: `FRAG_CSRC` → blur → `FRAG_CAB` → blur →
   `FRAG_CMIX` (RG32F textures), the Clarity group; parity 0.03–0.05 mean / 1–2 max with clarity −1..+1, radius
   10..80, colour and B&W. Every stock shipped at 0 (prints unchanged).
+  **Save check** (user request 2026-12-14, after a stale page saved Kosmos back under its old id `test_2` and dropped
+  `kosmos`): a save writes every stock the page holds, so the server refuses (409) a PUT of looks.json / lens.json /
+  flash.json whose `version` (a sha256 fingerprint the page got with the file, `builder.file_version`) isn't the
+  file's current one, or that sends none (a page from before the check). The page asks `/api/versions` first and, if
+  a file it would write changed, offers Reload (its unsaved edits are lost) or Cancel. Tested on a scratch copy, web
+  and `--stdio`.
   **New** (user request 2026-12-13): the Stocks header's New button makes a stock from scratch (`VANILLA_LOOK` in
   builder.js: identity curve, every step off or neutral; prints the plain positive within 1 level). "No look" (`none`)
   is NOT that: it is the developer's fallback for unknown looks, with softness 0.55 and grain 0.03.
@@ -445,12 +474,6 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   per-frame log-normal spread (`variation`) of particles (count = floor(mean + u), at most `MAX_DUST` 2000). The
   random numbers are `hash32` (lowbias32) of the negative's seed (`develop.seed_of`, salted with `DUST_SALT`) and a
   running index: indices 0-2 for the count, 3 + 5i .. 7 + 5i for particle i whatever the settings (a count change
-  **Save check** (user request 2026-12-14, after a stale page saved Kosmos back under its old id `test_2` and dropped
-  `kosmos`): a save writes every stock the page holds, so the server refuses (409) a PUT of looks.json / lens.json /
-  flash.json whose `version` (a sha256 fingerprint the page got with the file, `builder.file_version`) isn't the
-  file's current one, or that sends none (a page from before the check). The page asks `/api/versions` first and, if
-  a file it would write changed, offers Reload (its unsaved edits are lost) or Cancel. Tested on a scratch copy, web
-  and `--stdio`.
   only adds or drops particles at the end). Plain double arithmetic, NOT numpy's RNG, so the Film Builder computes
   the same particles in JS. `blob_share` of them are out-of-focus blobs (radius log-uniform in `blob_size` × the
   short side, light up to `blob_light`, edge softened over `blob_edge` × radius, brighter towards the rim by

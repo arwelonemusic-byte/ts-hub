@@ -193,7 +193,9 @@ export const gamesData: HubData = {
       `SELECT md5(e.status || '|' || coalesce(e.plan_code, '') || '|' || coalesce(
                 (SELECT string_agg(s.position || ':' || s.group_id || ':' || s.group_name || ':' || s.role || ':' || coalesce(s.player_id::text, s.player_name, ''), ',' ORDER BY COALESCE(s.sort_order, s.position), s.position)
                  FROM event_slots s WHERE s.event_id = e.id), '') || '|' || coalesce(
-                (SELECT string_agg(r.player_id::text, ',' ORDER BY r.created_at) FROM event_rsvps r WHERE r.event_id = e.id), '')) AS v
+                (SELECT string_agg(r.player_id::text, ',' ORDER BY r.created_at) FROM event_rsvps r WHERE r.event_id = e.id), '') || '|' || coalesce(
+                -- A photo event's hearts (played games), so everyone's counts and the top 5 stay current.
+                (SELECT string_agg(h.photo_key || ':' || h.player_id::text, ',' ORDER BY h.photo_key, h.player_id) FROM photo_hearts h WHERE h.event_id = e.id), '')) AS v
        FROM events e WHERE e.id = $1`,
       [id],
     );

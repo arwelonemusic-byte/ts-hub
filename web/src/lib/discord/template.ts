@@ -1,3 +1,4 @@
+import type { MissionKind } from "../missionKind";
 import type { DiscordMessage } from "./api";
 
 /*
@@ -7,7 +8,8 @@ import type { DiscordMessage } from "./api";
  * Galaxy's layout (2026-10-09), after the announcements posted by hand until now:
  *   message text  # Что | Operation <name> / # Когда | <date> / За кого, Против кого / the briefing's first
  *                 paragraph / # Полный брифинг и слоты (link) / @Анонсы @Reforger
- *                 (a training: «Тренировка <name>»; a game without slots: «Записаться» instead of the briefing link)
+ *                 (a training: «Тренировка <name>», a photo event: «Фотоклуб Кокет: <name>»; a game without slots:
+ *                 «Записаться» instead of the briefing link)
  *   image         the mission's cover, attached to the message so it renders large
  *   card          mission name, countdown, map, author, then a block per squad (✅ taken / ⬜ free)
  *   button        «Записаться» → the game's page («Я приду» when the game has no slots: the card lists who's coming)
@@ -56,8 +58,8 @@ export interface PostGame {
   plan: { code: string; title?: string; author: string; url: string } | null;
   /** A played game: how many played. */
   attended?: number;
-  /** A training (Mission.training): «Тренировка» instead of «Operation», no plan. */
-  training: boolean;
+  /** What the game is (Mission.kind): a training says «Тренировка», a photo event «Фотоклуб Кокет»; neither has a plan. */
+  kind: MissionKind;
   /** «Я приду!»: who's coming, in sign-up order (games without slots). */
   rsvps: string[];
   /** Roles pinged when the post goes up (DISCORD_ANNOUNCE_PING_ROLES): @Анонсы, @Reforger in #анонсы. */
@@ -109,21 +111,25 @@ function teaser(sections: PostGame["mission"]["briefing"]): string | null {
  */
 function bigLink(g: PostGame): string | null {
   if (g.status === "scheduled") {
-    // No slots (a training): «Записаться» opens the game page at the top, where «Я приду!» is.
+    // No slots (a training, a photo event): «Записаться» opens the game page at the top, where «Я приду!» is.
     return g.squads.length ? `# 👉 [Полный брифинг и слоты](<${g.url}#briefing>)` : `# 👉 [Записаться](<${g.url}>)`;
   }
-  if (g.status === "played") return `# 👉 [${g.training ? "Итоги тренировки" : "Итоги игры"}](<${g.url}>)`;
+  if (g.status === "played") {
+    const label = g.kind === "training" ? "Итоги тренировки" : g.kind === "photo" ? "Итоги фотоклуба" : "Итоги игры";
+    return `# 👉 [${label}](<${g.url}>)`;
+  }
   return null;
 }
 
 /**
- * «Что»: "Operation <name>" for an op, "Тренировка <name>" for a training, unless its name already says so (the
- * training mission is called «Тренировка»: no «Тренировка Тренировка»).
+ * «Что»: "Operation <name>" for an op, "Тренировка <name>" for a training, "Фотоклуб Кокет: <name>" for a photo event,
+ * unless its name already says so (the training mission is called «Тренировка»: no «Тренировка Тренировка»).
  */
 function what(g: PostGame): string {
   const name = plain(g.mission.name);
-  if (!g.training) return `Operation ${name}`;
-  return /трениров|training/i.test(g.mission.name) ? name : `Тренировка ${name}`;
+  if (g.kind === "training") return /трениров|training/i.test(g.mission.name) ? name : `Тренировка ${name}`;
+  if (g.kind === "photo") return /фотоклуб|photo club/i.test(g.mission.name) ? name : `Фотоклуб Кокет: ${name}`;
+  return `Operation ${name}`;
 }
 
 /**
@@ -150,7 +156,8 @@ function header(g: PostGame, unix: number): string {
 
 /** The thread under the post that gets the plans (and the talk about them). Thread names are plain text (no markdown), at most 100 characters. */
 export function planThreadName(g: PostGame): string {
-  return `Обсуждение | ${g.training ? g.mission.name : `Operation ${g.mission.name}`}`.slice(0, 100);
+  const name = g.kind === "training" ? g.mission.name : g.kind === "photo" ? `Фотоклуб ${g.mission.name}` : `Operation ${g.mission.name}`;
+  return `Обсуждение | ${name}`.slice(0, 100);
 }
 
 /** A plan attached to the game, posted in that thread; null when the game has none. Pings nobody. */
@@ -189,7 +196,11 @@ export function renderGamePost(g: PostGame): GamePost {
           title: g.mission.name,
           url: g.url,
           description: [
-            g.training ? `**Тренировка прошла**${g.attended ? ` · было ${g.attended}` : ""}` : `**Игра сыграна**${g.attended ? ` · играло ${g.attended}` : ""}`,
+            g.kind === "training"
+              ? `**Тренировка прошла**${g.attended ? ` · было ${g.attended}` : ""}`
+              : g.kind === "photo"
+                ? `**Фотоклуб прошёл**${g.attended ? ` · было ${g.attended}` : ""}`
+                : `**Игра сыграна**${g.attended ? ` · играло ${g.attended}` : ""}`,
             ...about,
           ]
             .filter(Boolean)

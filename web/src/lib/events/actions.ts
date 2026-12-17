@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { getHubData } from "../data";
 import { getDb } from "../db";
 import { refreshAnnouncement } from "../discord/post";
+import { isOp } from "../missionKind";
 import { LIMITS } from "../missions/draft";
 import { playerIdOf } from "../players";
 import { fromMskFields, isUsualSlot, mskDayKey } from "../schedule";
@@ -39,8 +40,8 @@ export async function scheduleGame(_prev: ScheduleState, form: FormData): Promis
       "INSERT INTO events (id, mission_id, starts_at, extra, status) VALUES ($1, $2, $3, $4, 'scheduled')",
       [id, mission.id, startsAt.toISOString(), !isUsualSlot(startsAt)],
     );
-    // A training takes «Я приду!»: its game gets no slots, whatever template the mission keeps.
-    if (!mission.training) {
+    // A training or a photo event takes «Я приду!»: its game gets no slots, whatever template the mission keeps.
+    if (isOp(mission)) {
       await tx.query(
         `INSERT INTO event_slots (event_id, position, group_id, group_name, role, required_role)
          SELECT $1, position, group_id, group_name, role, required_role FROM mission_slots WHERE mission_id = $2`,

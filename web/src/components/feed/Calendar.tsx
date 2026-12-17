@@ -1,6 +1,7 @@
 import Image from "next/image";
 import type { FeedItem } from "@/lib/feed";
 import { monthYear, shortWeekday } from "@/lib/format";
+import { isOp } from "@/lib/missionKind";
 import type { Locale, T } from "@/lib/i18n";
 import { monthGrid, monthStart, USUAL_SLOTS, type MonthKey } from "@/lib/schedule";
 import { Dot } from "./Cards";
@@ -26,9 +27,9 @@ function stateOf(day: string, inMonth: boolean, items: FeedItem[] | undefined, t
   const played = items?.some((i) => i.kind === "played");
   const ahead = items?.some((i) => i.kind !== "played");
   if (!inMonth) return played ? "mutedPlayed" : ahead ? "mutedOpen" : "muted";
-  // A day of trainings only gets the training dot; an op the same day wins.
+  // A day of trainings or photo events only gets the training dot; an op the same day wins.
   const upcoming = items?.filter((i) => i.kind === "upcoming") ?? [];
-  const trainingOnly = upcoming.length > 0 && upcoming.every((i) => i.kind === "upcoming" && i.mission.training);
+  const trainingOnly = upcoming.length > 0 && upcoming.every((i) => i.kind === "upcoming" && !isOp(i.mission));
   if (day === nextDay) return trainingOnly ? "nextTraining" : "next";
   if (day === today) return "today";
   if (upcoming.length) return trainingOnly ? "training" : "planned";

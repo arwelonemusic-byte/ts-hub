@@ -3,12 +3,19 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { CardRsvp } from "./CardRsvp";
 import type { FeedItem } from "@/lib/feed";
+import { isOp, kickerKey } from "@/lib/missionKind";
 import { dayOfMonth, duration, eventDay, shortWeekday, time } from "@/lib/format";
 import { plural, type Locale, type T } from "@/lib/i18n";
 import { buttonClass, Cover, Icon, ProgressBar, StatusChip } from "../ui";
 
 type Upcoming = Extract<FeedItem, { kind: "upcoming" }>;
 type Played = Extract<FeedItem, { kind: "played" }>;
+
+/** The blue chip of a training or a photo event («Тренировка», «Фотоклуб Кокет»); nothing for an op. */
+function KindChip({ mission, t }: { mission: Upcoming["mission"]; t: T }) {
+  if (isOp(mission)) return null;
+  return <StatusChip tone="training">{t(kickerKey(mission))}</StatusChip>;
+}
 
 /** Figma "Week header" (8:23). */
 export function WeekHeader({ title, label }: { title: string; label: string }) {
@@ -53,7 +60,7 @@ function Meta({ mission }: { mission: Upcoming["mission"] }) {
   );
 }
 
-/** Slots meter (or the «Я приду!» count, for a game without slots) + plan status, side by side; a training has no plan. */
+/** Slots meter (or the «Я приду!» count, for a game without slots) + plan status, side by side; trainings and photo events have no plan. */
 function Status({ ev, t }: { ev: Upcoming; t: T }) {
   const rsvp = ev.max === 0;
   return (
@@ -68,7 +75,7 @@ function Status({ ev, t }: { ev: Upcoming; t: T }) {
         </div>
         {!rsvp && <ProgressBar value={ev.taken} max={ev.max} />}
       </div>
-      {!ev.mission.training && (
+      {isOp(ev.mission) && (
         <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg bg-inset px-4 py-3">
           <Icon name={ev.planReady ? "check-circle" : "plan-pending"} />
           <span className={`type-label-s ${ev.planReady ? "text-fg-success" : "text-fg"}`}>
@@ -91,15 +98,15 @@ export function FeaturedCard({ ev, locale, t, signedIn }: { ev: Upcoming; locale
       <div className="flex min-w-0 flex-1 flex-col gap-3.5 py-1 pr-2">
         <div className="flex flex-wrap items-center gap-3">
           <StatusChip tone="accent">{t("event.status.upcoming")}</StatusChip>
-          {ev.mission.training && <StatusChip tone="training">{t("event.kicker.training")}</StatusChip>}
+          <KindChip mission={ev.mission} t={t} />
           <span className="type-body-s text-fg-secondary">
             {eventDay(ev.startsAt, locale)} · {time(ev.startsAt)} {t("events.msk")}
           </span>
         </div>
         <h3 className="type-heading-xl text-fg">{ev.mission.name}</h3>
         <Meta mission={ev.mission} />
-        {/* A training: «Я приду!» right on the card, «Подробнее» next to it. */}
-        {ev.mission.training ? (
+        {/* A training or a photo event: «Я приду!» right on the card, «Подробнее» next to it. */}
+        {!isOp(ev.mission) ? (
           <CardRsvp eventId={ev.id} coming={ev.coming} count={ev.rsvps} signedIn={signedIn} t={t} />
         ) : (
           <>
@@ -117,14 +124,14 @@ export function FeaturedCard({ ev, locale, t, signedIn }: { ev: Upcoming; locale
 
 /** Figma "Event card", Upcoming (13:189). The whole card opens the event. */
 export function UpcomingCard({ ev, locale, t, signedIn }: { ev: Upcoming; locale: Locale; t: T; signedIn: boolean }) {
-  // A training: the card carries «Я приду!», so it's no single link; «Подробнее» stretches over it instead.
-  if (ev.mission.training) {
+  // A training or a photo event: the card carries «Я приду!», so it's no single link; «Подробнее» stretches over it instead.
+  if (!isOp(ev.mission)) {
     return (
       <article className="relative flex min-w-0 flex-1 flex-col gap-5 rounded-xl bg-surface p-3 ring-line-strong hover:ring-1 sm:flex-row sm:items-center">
         <Cover mission={ev.mission} sizes="288px" noCoverLabel={t("past.noCover")} className="w-full shrink-0 sm:w-[288px]" />
         <div className="flex min-w-0 flex-1 flex-col gap-2.5 py-1 pr-2">
           <div className="flex flex-wrap items-center gap-3">
-            <StatusChip tone="training">{t("event.kicker.training")}</StatusChip>
+            <KindChip mission={ev.mission} t={t} />
             <span className="type-label-s text-fg">
               {eventDay(ev.startsAt, locale)} · {time(ev.startsAt)} {t("events.msk")}
             </span>
@@ -144,7 +151,7 @@ export function UpcomingCard({ ev, locale, t, signedIn }: { ev: Upcoming; locale
       <Cover mission={ev.mission} sizes="288px" noCoverLabel={t("past.noCover")} className="w-full shrink-0 sm:w-[288px]" />
       <div className="flex min-w-0 flex-1 flex-col gap-2.5 py-1 pr-2">
         <div className="flex flex-wrap items-center gap-3">
-          {ev.mission.training && <StatusChip tone="training">{t("event.kicker.training")}</StatusChip>}
+          <KindChip mission={ev.mission} t={t} />
           <span className="type-label-s text-fg">
             {eventDay(ev.startsAt, locale)} · {time(ev.startsAt)} {t("events.msk")}
           </span>
@@ -168,7 +175,7 @@ export function PlayedRow({ ev, locale, t }: { ev: Played; locale: Locale; t: T 
       <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
         <span className="flex flex-wrap gap-1.5">
           <StatusChip tone="neutral">{t("event.status.past")}</StatusChip>
-          {ev.mission.training && <StatusChip tone="training">{t("event.kicker.training")}</StatusChip>}
+          <KindChip mission={ev.mission} t={t} />
         </span>
         <Link href={`/events/${ev.id}`} className="max-w-full truncate type-heading-xs text-fg after:absolute after:inset-0">
           {ev.mission.name}
