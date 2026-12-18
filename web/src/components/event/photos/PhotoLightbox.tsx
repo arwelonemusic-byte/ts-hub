@@ -9,8 +9,9 @@ import styles from "./PhotoLightbox.module.css";
 import { PhotoPrint } from "./PhotoPrint";
 import { framedPhoto, saveFile } from "./printFile";
 
-/** How a print rests when nobody points at it: turned a little toward the light (up and to the left). */
-const REST = { rx: 3, ry: -5 };
+/** How a print rests when nobody points at it: flat, facing the viewer (user request 2026-12-18; it used to rest
+ * turned toward the light, 3° / −5°). It tilts only while the pointer is over it. */
+const REST = { rx: 0, ry: 0 };
 /** The most the pointer tilts it, in degrees. */
 const TILT_X = 9;
 const TILT_Y = 12;
