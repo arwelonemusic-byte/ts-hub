@@ -63,7 +63,7 @@ export default async function EventsPage({ searchParams }: PageProps<"/events">)
           <h1 className="type-display-page text-fg">{t("events.title")}</h1>
           <p className="type-body-l text-fg-secondary">
             {t("events.intro.a")}
-            <strong className="font-medium text-fg">{t("events.intro.tue")}</strong>
+            <strong className="font-medium text-fg">{t("events.intro.wed")}</strong>
             {t("events.intro.b")}
             <strong className="font-medium text-fg">{t("events.intro.sat")}</strong>
             {t("events.intro.c")}

@@ -8,7 +8,7 @@ export const TIME_ZONE = "Europe/Moscow";
 
 /** Usual ops: weekday (0 = Sunday) + MSK start time. Muster opens 15 minutes before. */
 export const USUAL_SLOTS = [
-  { weekday: 2, hour: 20, minute: 0 },
+  { weekday: 3, hour: 20, minute: 0 }, // Wednesday since 2026-12-20 (was Tuesday)
   { weekday: 6, hour: 19, minute: 0 },
 ] as const;
 

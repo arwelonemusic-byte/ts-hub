@@ -29,7 +29,7 @@ const EN: Dict = {
   "events.intro.a": "Ops every ",
   "events.intro.b": " and ",
   "events.intro.c": ", Moscow time. Muster opens 15 minutes before.",
-  "events.intro.tue": "Tuesday at 20:00",
+  "events.intro.wed": "Wednesday at 20:00",
   "events.intro.sat": "Saturday at 19:00",
   "events.msk": "MSK",
 
@@ -130,10 +130,10 @@ const RU: Dict = {
   "auth.devHint": "Заглушка для разработки, а не настоящий вход",
 
   "events.title": "Игры",
-  "events.intro.a": "Игры проходят каждый ",
+  "events.intro.a": "Игры проходят каждую ",
   "events.intro.b": " и каждую ",
   "events.intro.c": " по московскому времени.",
-  "events.intro.tue": "вторник в 20:00",
+  "events.intro.wed": "среду в 20:00",
   "events.intro.sat": "субботу в 19:00",
 
   "feed.week.this": "эта неделя",
