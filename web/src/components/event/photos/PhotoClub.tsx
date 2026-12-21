@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition, type CSSProperties, type ReactNode } from "react";
 import { makeT, plural, type Locale, type T } from "@/lib/i18n";
 import { toggleHeart } from "@/lib/photos/actions";
-import { groupByPhotographer, HEARTS_PER_GAME, topPhotos, type PhotoHearts } from "@/lib/photos/gallery";
+import { groupByPhotographer, topPhotos, type PhotoHearts } from "@/lib/photos/gallery";
 import type { GamePhoto } from "@/lib/types";
 import { Avatar } from "../Avatar";
 import { Icon } from "../../ui";
@@ -66,14 +66,9 @@ export function PhotoClub({
   const ordered = useMemo(() => groups.flatMap((g) => g.photos), [groups]);
   const indexOf = useMemo(() => new Map(ordered.map((p, i) => [p.key, i])), [ordered]);
   const top = topPhotos(photos, shown.counts);
-  const left = HEARTS_PER_GAME - shown.mine.length;
 
   const toggle = (key: string) => {
     const had = shown.mine.includes(key);
-    if (!had && left <= 0) {
-      setMessage(t("photos.hearts.none"));
-      return;
-    }
     setMessage(null);
     const before = shown;
     const n = (shown.counts[key] ?? 0) + (had ? -1 : 1);
@@ -86,7 +81,7 @@ export function PhotoClub({
         const res = await toggleHeart(eventId, key);
         if ("error" in res) {
           setShown(before);
-          setMessage(t(res.error === "noHearts" ? "photos.hearts.none" : "photos.hearts.error"));
+          setMessage(t("photos.hearts.error"));
         }
       } catch {
         setShown(before);
@@ -160,7 +155,11 @@ export function PhotoClub({
               <h2 id="photos-gallery" className="type-heading-l text-fg">
                 {t("photos.title")}
               </h2>
-              <HeartsLeft left={left} signedIn={signedIn} t={t} />
+              {!signedIn && (
+                <a href="/api/auth/login" className="type-body-s text-fg-secondary underline-offset-2 hover:text-fg hover:underline">
+                  {t("photos.hearts.signIn")}
+                </a>
+              )}
             </div>
             {message && (
               <p role="status" className="-mt-3 type-body-s text-fg-danger">
@@ -196,27 +195,6 @@ export function PhotoClub({
         />
       )}
     </>
-  );
-}
-
-/** «Сердечки: ♥♥♡»: how many the viewer has left to give; signed out, a call to log in. */
-function HeartsLeft({ left, signedIn, t }: { left: number; signedIn: boolean; t: T }) {
-  if (!signedIn) {
-    return (
-      <a href="/api/auth/login" className="type-body-s text-fg-secondary underline-offset-2 hover:text-fg hover:underline">
-        {t("photos.hearts.signIn")}
-      </a>
-    );
-  }
-  return (
-    <span className="flex items-center gap-2 type-body-s text-fg-secondary" aria-label={t("photos.hearts.left", { n: left, max: HEARTS_PER_GAME })}>
-      {t("photos.hearts.label")}
-      <span className="flex gap-0.5" aria-hidden>
-        {Array.from({ length: HEARTS_PER_GAME }, (_, i) => (
-          <Icon key={i} name={i < left ? "heart-filled" : "heart"} />
-        ))}
-      </span>
-    </span>
   );
 }
 

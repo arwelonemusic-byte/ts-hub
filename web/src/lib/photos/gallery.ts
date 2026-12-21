@@ -5,8 +5,6 @@ import type { GamePhoto } from "../types";
  * blocks and the «Лучшие кадры» top. Hearts themselves are in hearts.ts (the database) and actions.ts.
  */
 
-/** Hearts each member has per game (user decision 2026-12-17), at most one per photo. */
-export const HEARTS_PER_GAME = 3;
 /** The top of the page: the photos with the most hearts. */
 export const TOP_PHOTOS = 5;
 

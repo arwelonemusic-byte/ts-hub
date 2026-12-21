@@ -246,10 +246,9 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   hearts, ties to the one taken first, hidden until the first heart), then «Фотокарточки» grouped by photographer
   (a name linked on «Игроки» shows the member's name and avatar and merges their names; `lib/data/photos.ts`
   `withMembers`), prints side by side with a heart each, one lightbox in the gallery's order (with the heart too).
-  No totals, rankings, bingo, awards or plan. **Hearts** (`photo_hearts`, `lib/photos/`): anyone signed in, 3 per
-  game (`HEARTS_PER_GAME`), at most one per photo, their own photos allowed, clicking again takes it back; voting
-  never closes and counts are public. `toggleHeart` locks the event row so a third heart can't be given twice; the
-  page updates at once and `getEventVersion` includes the hearts, so LiveRefresh shows everyone else's. Signed out,
+  No totals, rankings, bingo, awards or plan. **Hearts** (`photo_hearts`, `lib/photos/`): anyone signed in, as many
+  as they like (user request 2026-12-21; it was 3 per game), at most one per photo (the table's key), their own photos
+  allowed, clicking again takes it back; voting never closes and counts are public. The page updates at once and `getEventVersion` includes the hearts, so LiveRefresh shows everyone else's. Signed out,
   each heart is a link to the login. A photo is named by `GamePhoto.key`: the upload it was developed from
   (`StoredPhoto.source`, written since 2026-12-17), since a re-development can change the print's file name; older
   manifests fall back to the file. Not done yet: an admin «Скрыть фото», posting the top to Discord, hearts on ops.

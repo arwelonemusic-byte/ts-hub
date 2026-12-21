@@ -3,7 +3,8 @@ import type { PhotoHearts } from "./gallery";
 
 /*
  * Hearts on a «Фотоклуб Кокет» game's photos (user decisions 2026-12-17; table photo_hearts, migration 015). Every
- * member has HEARTS_PER_GAME per game, at most one per photo (their own photos included); clicking a hearted photo
+ * member gives as many as they like (user request 2026-12-21; it was 3 per game), at most one per photo (their own
+ * photos included); clicking a hearted photo
  * takes the heart back, to give it to another. Anyone signed in votes, not only those who came. Voting never closes,
  * and the counts are public (the page's LiveRefresh follows them through getEventVersion).
  */
