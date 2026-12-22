@@ -9,6 +9,7 @@ import { missionPlans } from "../plans";
 import type { Award, BingoResult, HubEvent, LeaderboardEntry, PastEvent, PlanRef, Slot, UpcomingEvent } from "../types";
 import type { HubData } from "./index";
 import { loadMarkersLayer, loadMissionComments, loadMissions, missionMap } from "./missions";
+import { loadMember, loadNameOwners, playerProfile, playerRows } from "./players";
 
 /** A scheduled game stays listed this long after its start, so it doesn't vanish while it's being played. */
 const GAME_MS = 4 * 3600_000;
@@ -244,5 +245,13 @@ export const gamesData: HubData = {
   },
   async listMissionComments(missionId) {
     return loadMissionComments(missionId);
+  },
+  async listPlayers() {
+    const [games, owners] = await Promise.all([loadGames(), loadNameOwners()]);
+    return playerRows(games.filter(isPast), owners);
+  },
+  async getPlayerProfile(id) {
+    const [member, games, missions] = await Promise.all([loadMember(id), loadGames(), loadMissions()]);
+    return member && playerProfile(member, games.filter(isPast), missions);
   },
 };

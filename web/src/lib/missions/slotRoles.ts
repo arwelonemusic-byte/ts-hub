@@ -11,7 +11,7 @@ export type SlotRoleRules = Record<string, string[]>;
 const norm = (s: string) => s.toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
 
 /** "RED - Rifleman2" → "rifleman": no fireteam prefix or trailing number. */
-const bare = (slot: string) =>
+export const bareSlotName = (slot: string) =>
   norm(slot)
     .replace(/^(?:red|blue|green|yellow|white)\s*[-–—]\s*/, "")
     .replace(/\s*#?\d+$/, "");
@@ -22,7 +22,7 @@ const bare = (slot: string) =>
  * ("Machinegunner" = "Machine Gunner").
  */
 export function ruleRole(slot: string, rules: SlotRoleRules): string | null {
-  const name = bare(slot);
+  const name = bareSlotName(slot);
   let best: { role: string; len: number } | null = null;
   for (const [role, names] of Object.entries(rules)) {
     for (const n of names.map(norm)) {

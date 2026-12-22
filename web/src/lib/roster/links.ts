@@ -2,7 +2,7 @@ import { getDb } from "../db";
 import { suggest, type MemberLite, type Suggestion } from "./match";
 
 /*
- * The admin page «Игроки» (user decision 2026-10-11: matching in-game names to members is done by hand, not by
+ * The admin page «Привязка ников» (user decision 2026-10-11: matching in-game names to members is done by hand, not by
  * players). Every name from a played game's roster, with the member it's matched to (player_names) or a suggestion
  * (match.ts). Account IDs stay on the server: the page only learns whether a name has one.
  */

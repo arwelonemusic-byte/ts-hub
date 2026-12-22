@@ -64,6 +64,16 @@ export function eventDay(iso: string, l: Locale): string {
   return l === "ru" ? `${cap}, ${day}-е ${month}` : `${cap}, ${day} ${month}`;
 }
 
+/** "4 октября" */
+export function dayMonth(iso: string, l: Locale): string {
+  return fmt(l, { day: "numeric", month: "long" }).format(new Date(iso));
+}
+
+/** "октября 2026", for "с октября 2026". */
+export function monthYearOf(iso: string, l: Locale): string {
+  return longDate(iso, l).replace(/^\d+\s*/, "");
+}
+
 /** "4 октября 2026" (no "г." suffix that ru-RU adds). */
 export function longDate(iso: string, l: Locale): string {
   return fmt(l, { day: "numeric", month: "long", year: "numeric" }).format(new Date(iso)).replace(/\s*г\.$/, "");

@@ -252,7 +252,30 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   each heart is a link to the login. A photo is named by `GamePhoto.key`: the upload it was developed from
   (`StoredPhoto.source`, written since 2026-12-17), since a re-development can change the print's file name; older
   manifests fall back to the file. Not done yet: an admin «Скрыть фото», posting the top to Discord, hearts on ops.
-- **«Игроки»: in-game names → members** (`app/players`, `lib/roster/`, admins only — others get a 404 and no nav item;
+- **«Игроки», the public list** (`app/players`, user request 2026-12-22): everyone who has played an operation, in the
+  nav for everybody. A table (`components/roster/PlayerList.tsx`) searched by name (a member's in-game names count too)
+  and sorted by its headers: operations, bots killed, record in one game, deaths, games without a death, awards, last
+  game, name; `?q=&sort=&dir=` in the URL. Only operations count, no trainings or photo events (user decision), going by
+  the mission's kind today: a mission turned into a training or photo event takes its old games out of the totals. Rows
+  come from `getHubData().listPlayers()` (`lib/data/players.ts`): a member's matched names are one row, an unmatched
+  name is a row of its own, without a profile to link to.
+- **Player profile** (`app/players/[id]` by players.id, `components/profile/Profile.tsx`, user request 2026-12-22): public,
+  option B of the canvas https://claude.ai/artifact/ASS1NTdUf4Zn8k2th63HKr. Operations only, like the list. Header (ops,
+  bots killed, deaths, missions authored), every kind of award won with its count (most frequent first, ties by
+  `TROPHY_ORDER`; up to 5 in one row, more in two even rows; awards not won aren't shown), «Личные рекорды» (most bots
+  in a game, longest run of operations without missing one, games without a death), «Роли», «Коллекция миссий». Empty
+  sections are hidden. Data: `getHubData().getPlayerProfile(id)` (`playerProfile` in `lib/data/players.ts`). A member
+  with no played operation has no profile (404), except for themselves: they're told to ask an admin to match their
+  name. The header's name links to `/players/me`, which redirects to one's own. The illustrations in
+  `public/illustrations/trophies/` are the award ones cut to their edges.
+  **«Роли»** (`lib/slots/playedRole.ts`, user decision 2026-12-22): PL, SL, FTL, Grenadier, «Другие», always in that order
+  with zeros shown, to make people want the leadership slots. PL = the slot's Discord role OR its name (PL, Platoon
+  Leader, Ком. взвода, Командир взвода; often only SL is required there), SL / FTL / Grenadier = the slot's Discord role,
+  everything else «Другие» (machine gunners too). No other parsing of slot names: too fragile, mission makers name slots
+  as they like. Counted from slots held in games they came to, so since the hub's slotting (October 2026), plus older
+  games with a PL on record. «Игра окончена» finds the game's PL with the same `isPlSlot`.
+- **«Привязка ников»: in-game names → members** (`app/players/names`, `lib/roster/`, admins only — others get a 404; opened
+  by the admins' button on «Игроки», which counts the unmatched names. It was `/players` until 2026-12-22;
   user decision 2026-10-11: matched by hand, not by players typing a code in game). Lists every name from played
   games' rosters, most recently played first, with the member it's matched to (`player_names`, migration 009: one
   member per name, several names per member) or a suggestion from `lib/roster/match.ts`: the same Bohemia account as an
@@ -268,7 +291,7 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   «Привязать точные совпадения» takes the sure ones (same account, or exactly one equal nickname) in one go;
   «Другой…» picks any member. Account IDs come from the recordings' `player_join.playerGuid` and are stored per game
   in `event_attendance.account_id` at «Игра окончена» (games finished before 2026-10-11 get them on «Пересчитать»);
-  they never reach the browser. Player profiles will read attendance through `player_names`.
+  they never reach the browser. Player profiles read attendance through `player_names`.
 - **Finishing a game** («Игра окончена», `lib/events/finish.ts`, admins): from a game's start its hero button becomes
   «Игра окончена». The dialog lists the planner's recordings around the game's time and ticks the game's own
   (`lib/replays/match.ts`): the world file is the scenario's (`Another_Castle.conf` → `Another_Castle`; a shared `TS_Mission`

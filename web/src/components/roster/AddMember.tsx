@@ -7,7 +7,7 @@ import { Field, TextInput } from "../mission/editor/fields";
 import { buttonClass } from "../ui";
 
 /**
- * «Добавить участника» (admins, «Игроки»): a member's players row by Discord ID and display name, so they can be
+ * «Добавить участника» (admins, «Привязка ников»): a member's players row by Discord ID and display name, so they can be
  * seated in a slot before their first login. Discord's nickname and avatar win when the bot can fetch them; the
  * typed name is the fallback (dev, or Discord not answering).
  */

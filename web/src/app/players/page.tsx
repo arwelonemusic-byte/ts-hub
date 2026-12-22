@@ -1,33 +1,40 @@
-import { notFound } from "next/navigation";
+import Link from "next/link";
 import { AppHeader } from "@/components/AppHeader";
-import { AddMember } from "@/components/roster/AddMember";
-import { PlayerLinks } from "@/components/roster/PlayerLinks";
+import { PlayerList } from "@/components/roster/PlayerList";
+import { buttonClass } from "@/components/ui";
+import { getHubData } from "@/lib/data";
+import { plural } from "@/lib/i18n";
 import { getT } from "@/lib/i18n-server";
-import { playerLinks } from "@/lib/roster/links";
 import { getViewer } from "@/lib/viewer";
 
 /**
- * «Игроки» (admins only, until player profiles exist): match in-game names from played games to Discord members.
- * Everyone else gets a 404, as if the page weren't there.
+ * «Игроки», open to everyone (user request 2026-12-22): who has played operations, with search and an order by any
+ * total. Admins get to the name matching (/players/names) from here.
  */
 export default async function PlayersPage() {
-  const [{ locale, t }, viewer] = await Promise.all([getT(), getViewer()]);
-  if (!viewer?.isAdmin) notFound();
-  const { names, members } = await playerLinks();
+  const [{ locale, t }, viewer, players] = await Promise.all([getT(), getViewer(), getHubData().listPlayers()]);
+  const unmatched = players.filter((p) => p.id.startsWith("n:")).length;
 
   return (
     <>
       <AppHeader active="players" />
       <main className="flex flex-col items-center px-4 pb-16 pt-10 md:px-8">
-        <div className="flex w-full max-w-[960px] flex-col gap-8">
-          <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex w-full max-w-[1216px] flex-col gap-8">
+          <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="flex flex-col gap-2">
               <h1 className="type-display-page text-fg">{t("players.title")}</h1>
-              <p className="type-body-l text-fg-secondary">{t("players.subtitle")}</p>
+              <p className="type-body-l text-fg-secondary">
+                {plural(locale, "feed.players", players.length)} · {t("players.scope")}
+              </p>
             </div>
-            <AddMember locale={locale} />
+            {viewer?.isAdmin && (
+              <Link href="/players/names" className={buttonClass("secondary", "m")}>
+                {t("players.names.title")}
+                {unmatched > 0 && <span className="text-fg-accent">{unmatched}</span>}
+              </Link>
+            )}
           </div>
-          <PlayerLinks names={names} members={members} locale={locale} />
+          <PlayerList players={players} locale={locale} />
         </div>
       </main>
     </>

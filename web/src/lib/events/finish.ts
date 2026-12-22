@@ -7,6 +7,7 @@ import { syncEventPhotos } from "../develop/eventPhotos";
 import { refreshAnnouncement } from "../discord/post";
 import type { MissionKind } from "../missionKind";
 import { playerIdOf } from "../players";
+import { isPlSlot } from "../slots/playedRole";
 import { suggest, type ReplayMatch } from "../replays/match";
 import { fetchReplay, listRecentReplays } from "../replays/planner";
 import { toGameResult, type GameResult } from "../replays/stats";
@@ -142,21 +143,24 @@ export async function finishGame(eventId: string, codes: string[]): Promise<{ er
   const player = await playerIdOf(viewer!);
   await db.transaction(async (tx) => {
     // The platoon leader is whoever sat in the game's PL slot (games slotted in the hub); else it stays as it was.
+    const seated = (await tx.query(
+      `SELECT player_id, role, required_role AS "requiredRole" FROM event_slots WHERE event_id = $1 AND player_id IS NOT NULL
+       ORDER BY COALESCE(sort_order, position), position`,
+      [ev.id],
+    )) as { player_id: string | number; role: string; requiredRole: string | null }[];
+    const leader = seated.find(isPlSlot)?.player_id ?? null;
     await tx.query(
       // SET reads the row as it was, so plan_code below is still the attached code: whoever attached it stays its
       // author only if the game played that very plan.
       `UPDATE events SET status = 'played', started_at = $2, ended_at = $3, plan_code = COALESCE($4, plan_code),
          plan_attached_by = CASE WHEN $4::text IS NULL OR $4::text = plan_code THEN plan_attached_by END,
          stats = $5::jsonb, finished_at = NOW(), finished_by = $6, updated_at = NOW(),
-         platoon_leader_id = COALESCE((SELECT player_id FROM event_slots
-                                       WHERE event_id = $1 AND player_id IS NOT NULL
-                                         AND lower(replace(coalesce(required_role, ''), ' ', '')) = 'pl'
-                                       ORDER BY COALESCE(sort_order, position), position LIMIT 1), platoon_leader_id)
+         platoon_leader_id = COALESCE($7::bigint, platoon_leader_id)
        WHERE id = $1`,
       // An object, not a JSON string: the driver encodes jsonb itself.
       // A training keeps only who came (user decision 2026-10-11), a photo event who came and its photos (2026-12-17):
       // no totals, rankings, awards or bingo.
-      [ev.id, new Date(r.startedAt).toISOString(), new Date(r.endedAt).toISOString(), r.planCode, ev.kind === "op" ? r.stats : null, player],
+      [ev.id, new Date(r.startedAt).toISOString(), new Date(r.endedAt).toISOString(), r.planCode, ev.kind === "op" ? r.stats : null, player, leader],
     );
     await tx.query("DELETE FROM event_attendance WHERE event_id = $1", [ev.id]);
     for (const name of r.roster) {

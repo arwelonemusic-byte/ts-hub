@@ -92,8 +92,7 @@ export async function AppHeader({
     { key: "events", href: "/events" },
     { key: "missions", href: "/missions" },
     ...(seesGames ? [{ key: "games", href: FNF_HOME, children: games }] : []),
-    // «Игроки» is the admins' name matching for now (app/players); everyone gets it once player profiles exist.
-    ...(viewer?.isAdmin ? [{ key: "players", href: "/players" }] : []),
+    { key: "players", href: "/players" },
     { key: "planner", href: PLANNER_URL, external: true },
     { key: "training", href: TRAINING_URL, external: true },
     { key: "builder", href: BUILDER_URL, external: true },
@@ -133,8 +132,10 @@ export async function AppHeader({
           {ENABLED_LOCALES.length > 1 && <LanguageToggle locale={locale} />}
           {viewer ? (
             <form action="/api/auth/logout" method="post" className="flex items-center gap-2">
-              {viewer.avatar && <Image src={viewer.avatar} alt="" width={28} height={28} className="rounded-full" />}
-              <span className="hidden type-label-s text-fg sm:inline">{viewer.name}</span>
+              <Link href="/players/me" prefetch={false} title={t("nav.profile")} className="flex h-11 items-center gap-2 underline-offset-2 hover:underline">
+                {viewer.avatar && <Image src={viewer.avatar} alt="" width={28} height={28} className="rounded-full" />}
+                <span className={`type-label-s text-fg ${viewer.avatar ? "sr-only sm:not-sr-only" : ""}`}>{viewer.name}</span>
+              </Link>
               {viewer.dev ? (
                 // Not a real login: lib/viewer.ts. Switch with /api/dev/viewer?name=…
                 <span title={t("auth.devHint")} className="rounded-md px-2 py-1 type-caption text-fg-tertiary">

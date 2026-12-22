@@ -30,7 +30,7 @@ export async function linkPlayerNames(pairs: { name: string; memberId: string }[
       );
     }
   });
-  revalidatePath("/players");
+  revalidatePath("/players", "layout");
   return null;
 }
 
@@ -40,7 +40,7 @@ export async function unlinkPlayerName(name: string): Promise<LinkResult> {
   if (!viewer?.isAdmin) return { error: "forbidden" };
   if (typeof name !== "string" || !name) return { error: "invalid" };
   await (await getDb()).query("DELETE FROM player_names WHERE name = $1", [name]);
-  revalidatePath("/players");
+  revalidatePath("/players", "layout");
   return null;
 }
 
@@ -71,6 +71,6 @@ export async function addMember(_prev: AddMemberState, form: FormData): Promise<
     username: member?.user?.username ?? null,
     avatar: member?.user ? avatarUrl(discordId, member.user.avatar) : null,
   });
-  revalidatePath("/players");
+  revalidatePath("/players", "layout");
   return { added: name };
 }

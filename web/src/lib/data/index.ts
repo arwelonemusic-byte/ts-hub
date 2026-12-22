@@ -1,6 +1,8 @@
 import type { HubEvent, Mission, MissionComment, MissionHistory, PastEvent, UpcomingEvent } from "@/lib/types";
 import { fixAndFlankData, type FixAndFlankData } from "./fixAndFlank";
 import { gamesData } from "./games";
+import type { PlayerRow } from "@/lib/playerList";
+import type { PlayerProfile } from "@/lib/playerProfile";
 import { photoData, type PhotoData } from "./photos";
 
 /**
@@ -33,6 +35,10 @@ export interface HubData {
   getMissionHistory(missionId: string): Promise<MissionHistory>;
   /** Members' feedback on the mission page, newest first. */
   listMissionComments(missionId: string): Promise<MissionComment[]>;
+  /** «Игроки»: everyone who has played an operation, with their totals, in no particular order. */
+  listPlayers(): Promise<PlayerRow[]>;
+  /** A member's profile by players.id, null = no such member. Someone who has played no operation has `ops` 0. */
+  getPlayerProfile(id: string): Promise<PlayerProfile | null>;
 }
 
 export function getHubData(): HubData {

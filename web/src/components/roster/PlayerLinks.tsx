@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition, type KeyboardEvent } from "react";
 import { shortDate } from "@/lib/format";
@@ -10,27 +9,14 @@ import type { InGameName } from "@/lib/roster/links";
 import { findMember, isSure, memberLabel, type MemberLite, type Suggestion } from "@/lib/roster/match";
 import { TextInput } from "../mission/editor/fields";
 import { buttonClass } from "../ui";
+import { MemberAvatar } from "./MemberAvatar";
 
 type Filter = "todo" | "linked" | "all";
 
 const GHOST = "h-8 rounded-md px-2.5 type-label-s text-fg-secondary hover:bg-raised hover:text-fg disabled:opacity-50";
 
-function Avatar({ m }: { m: MemberLite }) {
-  const [broken, setBroken] = useState(false);
-  // next.config allows Discord's custom avatars only; default ones, and pictures changed since the member list was
-  // read (the stored link then 404s), get the initial.
-  if (!broken && m.avatar?.startsWith("https://cdn.discordapp.com/avatars/")) {
-    return <Image src={m.avatar} alt="" width={24} height={24} onError={() => setBroken(true)} className="size-6 shrink-0 rounded-full" />;
-  }
-  return (
-    <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-raised type-caption-strong text-fg-secondary">
-      {(m.name.replace(/\[[^\]]*\]/g, "").match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase()}
-    </span>
-  );
-}
-
 /**
- * The admin page «Игроки»: every in-game name from played games, matched by hand to a Discord member. Unmatched
+ * The admin page «Привязка ников» (/players/names): every in-game name from played games, matched by hand to a Discord member. Unmatched
  * names come first with a suggestion (lib/roster/match.ts) to accept in one click; «Другой…» picks any member.
  */
 export function PlayerLinks({ names, members, locale }: { names: InGameName[]; members: MemberLite[]; locale: Locale }) {
@@ -183,7 +169,7 @@ export function PlayerLinks({ names, members, locale }: { names: InGameName[]; m
                 ) : member ? (
                   <div className="flex items-center gap-3">
                     <span className="flex min-w-0 items-center gap-2 type-label-s text-fg">
-                      <Avatar m={member} />
+                      <MemberAvatar name={member.name} src={member.avatar} />
                       <span className="truncate">{member.name}</span>
                     </span>
                     <button type="button" disabled={pending} onClick={() => run(() => unlinkPlayerName(n.name))} className={GHOST}>
@@ -200,7 +186,7 @@ export function PlayerLinks({ names, members, locale }: { names: InGameName[]; m
                           onClick={() => link([{ name: n.name, memberId: suggested.id }])}
                           className={`${buttonClass("secondary", "s")} disabled:opacity-60`}
                         >
-                          <Avatar m={suggested} />
+                          <MemberAvatar name={suggested.name} src={suggested.avatar} />
                           {t("players.linkTo", { name: suggested.name })}
                         </button>
                         <span className="type-caption text-fg-tertiary">{reason(n.suggestion)}</span>

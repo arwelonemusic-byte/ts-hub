@@ -1,7 +1,7 @@
 import { slugify } from "../missions/draft";
 
 /*
- * Suggestions for the admin page «Игроки»: which member an unmatched in-game name probably is. Only suggestions —
+ * Suggestions for the admin page «Привязка ников»: which member an unmatched in-game name probably is. Only suggestions —
  * an admin confirms every match. In order of trust:
  *   account  the name's Bohemia account already plays under another name that's matched (a rename)
  *   exact    the name equals a member's server nickname or username, ignoring clan tags, case, punctuation and
