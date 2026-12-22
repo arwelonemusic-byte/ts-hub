@@ -9,6 +9,7 @@ import { MissionMenu } from "@/components/mission/MissionActions";
 import { MissionComments } from "@/components/mission/MissionComments";
 import { MissionSlotsPanel } from "@/components/mission/MissionSlotsPanel";
 import { ScheduleButton } from "@/components/schedule/Schedule";
+import { AuthorLinks } from "@/components/PlayerLink";
 import { buttonClass, ButtonLink, Cover, Eyebrow, Icon, StatusChip } from "@/components/ui";
 import { getHubData } from "@/lib/data";
 import { duration, eventDay, minutesBetween } from "@/lib/format";
@@ -138,12 +139,12 @@ function Hero({
               <Icon name="map-pin" />
               {mission.mapLabel}
             </span>
-            {mission.authors.length > 0 && (
+            {mission.authorRefs.length > 0 && (
               <span className="flex items-center gap-2">
                 <Icon name="user" />
                 <span>
                   {t("event.author")}
-                  <span className="text-fg-accent">{mission.authors.join(", ")}</span>
+                  <AuthorLinks authors={mission.authorRefs} className="text-fg-accent" />
                 </span>
               </span>
             )}

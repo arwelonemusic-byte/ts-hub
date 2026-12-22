@@ -4,14 +4,14 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition, type KeyboardEvent } from "react";
 import { shortDate } from "@/lib/format";
 import { makeT, plural, type Locale } from "@/lib/i18n";
-import { linkPlayerNames, unlinkPlayerName } from "@/lib/roster/actions";
+import { dismissPlayerNames, linkPlayerNames, unlinkPlayerName } from "@/lib/roster/actions";
 import type { InGameName } from "@/lib/roster/links";
 import { findMember, isSure, memberLabel, type MemberLite, type Suggestion } from "@/lib/roster/match";
 import { TextInput } from "../mission/editor/fields";
 import { buttonClass } from "../ui";
 import { MemberAvatar } from "./MemberAvatar";
 
-type Filter = "todo" | "linked" | "all";
+type Filter = "todo" | "linked" | "hidden" | "all";
 
 const GHOST = "h-8 rounded-md px-2.5 type-label-s text-fg-secondary hover:bg-raised hover:text-fg disabled:opacity-50";
 
@@ -31,11 +31,14 @@ export function PlayerLinks({ names, members, locale }: { names: InGameName[]; m
 
   const byId = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
   const linked = names.filter((n) => n.memberId).length;
-  const sure = names.filter((n) => !n.memberId && isSure(n.suggestion));
+  const todo = names.filter((n) => !n.memberId && !n.hidden);
+  const hidden = names.filter((n) => n.hidden).length;
+  const sure = todo.filter((n) => isSure(n.suggestion));
 
   const q = query.trim().toLowerCase();
   const shown = names.filter((n) => {
-    if (filter === "todo" && n.memberId) return false;
+    if (filter === "todo" && (n.memberId || n.hidden)) return false;
+    if (filter === "hidden" && !n.hidden) return false;
     if (filter === "linked" && !n.memberId) return false;
     if (!q) return true;
     const member = n.memberId ? byId.get(n.memberId) : undefined;
@@ -67,7 +70,8 @@ export function PlayerLinks({ names, members, locale }: { names: InGameName[]; m
       s.others ? ` · ${t("players.reason.others", { n: s.others })}` : ""
     }`;
 
-  const tabs: Filter[] = ["todo", "linked", "all"];
+  // «Скрытые» only once there are some (or while it's open).
+  const tabs: Filter[] = ["todo", "linked", ...(hidden || filter === "hidden" ? (["hidden"] as const) : []), "all"];
 
   return (
     <div className="flex flex-col gap-4">
@@ -106,6 +110,19 @@ export function PlayerLinks({ names, members, locale }: { names: InGameName[]; m
             className={`${buttonClass("primary", "s")} ml-auto disabled:opacity-60`}
           >
             {plural(locale, "players.bulk", sure.length)}
+          </button>
+        )}
+        {filter === "todo" && todo.length > 0 && (
+          <button
+            type="button"
+            disabled={pending}
+            title={t("players.hideHint")}
+            onClick={() => {
+              if (window.confirm(plural(locale, "players.hideAllConfirm", todo.length))) run(() => dismissPlayerNames(todo.map((n) => n.name), true));
+            }}
+            className={`${buttonClass("secondary", "s")} ${sure.length ? "" : "ml-auto"} disabled:opacity-60`}
+          >
+            {t("players.hideAll", { n: todo.length })}
           </button>
         )}
       </div>
@@ -202,6 +219,15 @@ export function PlayerLinks({ names, members, locale }: { names: InGameName[]; m
                       className={GHOST}
                     >
                       {suggested ? t("players.other") : t("players.choose")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pending}
+                      title={n.hidden ? undefined : t("players.hideHint")}
+                      onClick={() => run(() => dismissPlayerNames([n.name], !n.hidden))}
+                      className={GHOST}
+                    >
+                      {t(n.hidden ? "players.unhide" : "players.hide")}
                     </button>
                   </div>
                 )}

@@ -46,8 +46,10 @@ export const loadMissions = cache(async (): Promise<Mission[]> => {
 
   const authorsOf = new Map<string, string[]>();
   const authorIdsOf = new Map<string, string[]>();
+  const authorRefsOf = new Map<string, Mission["authorRefs"]>();
   for (const a of authors) {
     authorsOf.set(a.mission_id, [...(authorsOf.get(a.mission_id) ?? []), a.name]);
+    authorRefsOf.set(a.mission_id, [...(authorRefsOf.get(a.mission_id) ?? []), { name: a.name, discordId: a.discord_id }]);
     if (a.discord_id) authorIdsOf.set(a.mission_id, [...(authorIdsOf.get(a.mission_id) ?? []), a.discord_id]);
   }
   const squadsOf = new Map<string, MissionSquad[]>();
@@ -69,6 +71,7 @@ export const loadMissions = cache(async (): Promise<Mission[]> => {
     mapLabel: m.map_label,
     coverUrl: m.cover_url,
     authors: authorsOf.get(m.id) ?? [],
+    authorRefs: authorRefsOf.get(m.id) ?? [],
     authorIds: authorIdsOf.get(m.id) ?? [],
     ...(m.workshop_url ? { workshopUrl: m.workshop_url } : {}),
     ...(m.addon_guid ? { addonGuid: m.addon_guid } : {}),

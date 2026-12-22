@@ -9,7 +9,7 @@ import { missionPlans } from "../plans";
 import type { Award, BingoResult, HubEvent, LeaderboardEntry, PastEvent, PlanRef, Slot, UpcomingEvent } from "../types";
 import type { HubData } from "./index";
 import { loadMarkersLayer, loadMissionComments, loadMissions, missionMap } from "./missions";
-import { loadMember, loadNameOwners, playerProfile, playerRows } from "./players";
+import { loadMember, loadNameOwners, playerProfile, playerRows, profilesOf } from "./players";
 
 /** A scheduled game stays listed this long after its start, so it doesn't vanish while it's being played. */
 const GAME_MS = 4 * 3600_000;
@@ -149,6 +149,7 @@ const loadGames = cache(async (): Promise<HubEvent[]> => {
       replayCodes: (replaysOf.get(e.id) ?? []).map((r) => r.replay_code),
       planCode: e.plan_code,
       planAuthor: e.plan_attached_by,
+      planAuthorId: e.plan_attached_by_id,
       stats: { ...stats.totals, topAiKills: stats.leaderboards.aiKills[0] ?? null },
       friendlyFireIncidents: stats.friendlyFire,
       awards: stats.awards,
@@ -157,6 +158,12 @@ const loadGames = cache(async (): Promise<HubEvent[]> => {
       attendance: players.map((a) => ({ playerName: a.player_name, attended: a.attended })),
     };
   });
+});
+
+/** Once per request: every name on a page asks. */
+const loadProfiles = cache(async () => {
+  const [games, owners] = await Promise.all([loadGames(), loadNameOwners()]);
+  return profilesOf(games.filter(isPast), owners);
 });
 
 const isUpcoming = (e: HubEvent): e is UpcomingEvent => e.status === "upcoming";
@@ -172,7 +179,7 @@ function gamePlans(games: HubEvent[], missionId: string): PlanRef[] {
   return games
     .filter(isPast)
     .filter((e) => e.mission.id === missionId && e.planCode)
-    .map((e) => ({ code: e.planCode!, author: e.planAuthor ?? e.platoonLeader ?? "—", createdAt: e.startsAt, event: { id: e.id, startsAt: e.startsAt } }));
+    .map((e) => ({ code: e.planCode!, author: e.planAuthor ?? e.platoonLeader ?? "—", ...(e.planAuthorId ? { authorId: e.planAuthorId } : {}), createdAt: e.startsAt, event: { id: e.id, startsAt: e.startsAt } }));
 }
 
 const newestFirst = (a: HubEvent, b: HubEvent) => b.startsAt.localeCompare(a.startsAt);
@@ -245,6 +252,9 @@ export const gamesData: HubData = {
   },
   async listMissionComments(missionId) {
     return loadMissionComments(missionId);
+  },
+  async getProfiles() {
+    return loadProfiles();
   },
   async listPlayers() {
     const [games, owners] = await Promise.all([loadGames(), loadNameOwners()]);

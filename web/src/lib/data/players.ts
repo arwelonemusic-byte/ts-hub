@@ -10,13 +10,14 @@ export interface NameOwner {
   id: string;
   name: string;
   avatar: string | null;
+  discordId: string | null;
 }
 
 export async function loadNameOwners(): Promise<Map<string, NameOwner>> {
   const rows = (await (await getDb()).query(
-    "SELECT pn.name, p.id, p.display_name, p.avatar_url FROM player_names pn JOIN players p ON p.id = pn.player_id",
-  )) as { name: string; id: string | number; display_name: string; avatar_url: string | null }[];
-  return new Map(rows.map((r) => [r.name, { id: String(r.id), name: r.display_name, avatar: r.avatar_url }]));
+    "SELECT pn.name, p.id, p.display_name, p.avatar_url, p.discord_id FROM player_names pn JOIN players p ON p.id = pn.player_id",
+  )) as { name: string; id: string | number; display_name: string; avatar_url: string | null; discord_id: string | null }[];
+  return new Map(rows.map((r) => [r.name, { id: String(r.id), name: r.display_name, avatar: r.avatar_url, discordId: r.discord_id }]));
 }
 
 /** What a player did in one game, under any of `names`: someone who came back under another name played it once. */
@@ -30,8 +31,8 @@ function inGame(e: PastEvent, names: string[]): { kills: number; deaths: number;
 }
 
 /**
- * Each player's totals over the played operations. A member's in-game names add up to one row. A name nobody has
- * matched yet is a row of its own.
+ * Each member's totals over the played operations, their in-game names together. Names nobody is matched to aren't
+ * listed (user decision 2026-12-22): guests who never joined the Discord.
  */
 export function playerRows(past: PastEvent[], owners: Map<string, NameOwner>): PlayerRow[] {
   const rows = new Map<string, PlayerRow>();
@@ -41,14 +42,14 @@ export function playerRows(past: PastEvent[], owners: Map<string, NameOwner>): P
     for (const a of e.attendance) {
       if (!a.attended) continue;
       const owner = owners.get(a.playerName);
-      const id = owner ? `m${owner.id}` : `n:${a.playerName}`;
+      if (!owner) continue;
+      const { id } = owner;
       here.set(id, [...(here.get(id) ?? []), a.playerName]);
       if (!rows.has(id)) {
         rows.set(id, {
           id,
-          memberId: owner?.id ?? null,
-          name: owner?.name ?? a.playerName,
-          avatar: owner?.avatar ?? null,
+          name: owner.name,
+          avatar: owner.avatar,
           inGame: [],
           ops: 0,
           kills: 0,
@@ -70,10 +71,34 @@ export function playerRows(past: PastEvent[], owners: Map<string, NameOwner>): P
       if (deaths === 0) row.deathless++;
       row.awards += awards.length;
       if (e.startsAt > row.lastPlayed) row.lastPlayed = e.startsAt;
-      if (row.memberId) for (const n of names) if (!row.inGame.includes(n)) row.inGame.push(n);
+      for (const n of names) if (!row.inGame.includes(n)) row.inGame.push(n);
     }
   }
   return [...rows.values()];
+}
+
+/** Who has a profile page, by everything a name in the hub can come with. Ids are players.id. */
+export interface Profiles {
+  members: Set<string>;
+  byDiscord: Map<string, string>;
+  byInGame: Map<string, string>;
+}
+
+export function profilesOf(past: PastEvent[], owners: Map<string, NameOwner>): Profiles {
+  const out: Profiles = { members: new Set(), byDiscord: new Map(), byInGame: new Map() };
+  for (const e of past) {
+    if (!isOp(e.mission)) continue;
+    for (const a of e.attendance) {
+      const owner = a.attended && owners.get(a.playerName);
+      if (owner) out.members.add(owner.id);
+    }
+  }
+  for (const [name, o] of owners) {
+    if (!out.members.has(o.id)) continue;
+    out.byInGame.set(name, o.id);
+    if (o.discordId) out.byDiscord.set(o.discordId, o.id);
+  }
+  return out;
 }
 
 export interface MemberRecord {

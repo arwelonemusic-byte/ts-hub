@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { AppHeader } from "@/components/AppHeader";
 import { MapAdminMenu } from "@/components/fix-and-flank/MapAdminMenu";
 import { LeaderboardPanel, MapCommentsPanel } from "@/components/fix-and-flank/MapPanels";
+import { PlayerLink } from "@/components/PlayerLink";
 import { buttonClass, ButtonLink, Eyebrow, Icon, StatusChip } from "@/components/ui";
 import { getFixAndFlankData } from "@/lib/data";
 import { shortDate } from "@/lib/format";
@@ -57,7 +58,7 @@ export default async function MapPage({ params }: PageProps<"/games/fix-and-flan
               <div className="flex flex-col gap-2 type-body-m text-fg-label">
                 <span className="flex items-center gap-2">
                   <Icon name="user" />
-                  <span className="text-fg-accent">{map.author}</span>
+                  <PlayerLink name={map.author} memberId={map.authorId} className="text-fg-accent" />
                 </span>
                 <span className="flex items-center gap-2">
                   <Icon name="calendar" />

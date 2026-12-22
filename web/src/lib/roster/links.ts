@@ -17,6 +17,26 @@ export interface InGameName {
   hasAccount: boolean;
   memberId: string | null;
   suggestion: Suggestion | null;
+  /** Cleared from the unmatched names («Скрыть») and not played since. */
+  hidden: boolean;
+}
+
+/** A name counts as cleared until it plays a game after that. SQL over `a` (attendance), `e` (events), `d` (dismissed_names). */
+const HIDDEN = "coalesce(d.dismissed_at > max(coalesce(e.started_at, e.starts_at)), FALSE)";
+
+/** How many names wait for a match: what the admins' button on «Игроки» counts. */
+export async function unmatchedNames(): Promise<number> {
+  const [row] = (await (await getDb()).query(
+    `SELECT count(*)::int AS n FROM (
+       SELECT a.player_name FROM event_attendance a
+         JOIN events e ON e.id = a.event_id
+         LEFT JOIN player_names pn ON pn.name = a.player_name
+         LEFT JOIN dismissed_names d ON d.name = a.player_name
+        WHERE a.attended AND e.status = 'played' AND pn.name IS NULL
+        GROUP BY a.player_name, d.dismissed_at
+       HAVING NOT ${HIDDEN}) names`,
+  )) as { n: number }[];
+  return row.n;
 }
 
 export async function playerLinks(): Promise<{ names: InGameName[]; members: MemberLite[] }> {
@@ -26,13 +46,14 @@ export async function playerLinks(): Promise<{ names: InGameName[]; members: Mem
       `SELECT a.player_name AS name, count(DISTINCT a.event_id)::int AS games,
               max(coalesce(e.started_at, e.starts_at)) AS last_played,
               coalesce(array_agg(DISTINCT a.account_id) FILTER (WHERE a.account_id IS NOT NULL), '{}'::text[]) AS accounts,
-              pn.player_id
+              pn.player_id, ${HIDDEN} AS hidden
          FROM event_attendance a
          JOIN events e ON e.id = a.event_id
          LEFT JOIN player_names pn ON pn.name = a.player_name
+         LEFT JOIN dismissed_names d ON d.name = a.player_name
         WHERE a.attended AND e.status = 'played'
-        GROUP BY a.player_name, pn.player_id`,
-    ) as Promise<{ name: string; games: number; last_played: Date | string; accounts: string[]; player_id: string | number | null }[]>,
+        GROUP BY a.player_name, pn.player_id, d.dismissed_at`,
+    ) as Promise<{ name: string; games: number; last_played: Date | string; accounts: string[]; player_id: string | number | null; hidden: boolean }[]>,
     db.query("SELECT id, display_name, username, avatar_url FROM players ORDER BY lower(display_name)") as Promise<
       { id: string | number; display_name: string; username: string | null; avatar_url: string | null }[]
     >,
@@ -47,6 +68,7 @@ export async function playerLinks(): Promise<{ names: InGameName[]; members: Mem
     lastPlayed: new Date(r.last_played).toISOString(),
     hasAccount: r.accounts.length > 0,
     memberId: r.player_id === null ? null : String(r.player_id),
+    hidden: r.player_id === null && r.hidden,
     suggestion: r.player_id === null ? suggest(r.name, r.accounts, members, owners) : null,
   }));
   // Most recently played first: the regulars, then the occasional guests.

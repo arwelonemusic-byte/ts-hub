@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState, useTransition, type CSSProperties, type ReactNode } from "react";
 import { makeT, plural, type Locale, type T } from "@/lib/i18n";
 import { toggleHeart } from "@/lib/photos/actions";
@@ -132,7 +133,14 @@ export function PhotoClub({
         </button>
         <div className="flex items-center gap-2">
           {heart(p)}
-          {rank !== undefined && <span className="max-w-40 truncate type-caption text-fg-secondary">{p.photographer}</span>}
+          {rank !== undefined &&
+            (p.hasProfile ? (
+              <Link href={`/players/${p.photographerId}`} prefetch={false} className="max-w-40 truncate type-caption text-fg-secondary underline-offset-2 hover:text-fg hover:underline">
+                {p.photographer}
+              </Link>
+            ) : (
+              <span className="max-w-40 truncate type-caption text-fg-secondary">{p.photographer}</span>
+            ))}
         </div>
       </div>
     );
@@ -171,7 +179,13 @@ export function PhotoClub({
               <div key={g.id} className="flex flex-col gap-4 border-t border-line pt-5 first-of-type:border-t-0 first-of-type:pt-0">
                 <div className="flex items-center gap-3">
                   <Avatar name={g.name} src={g.avatarUrl} size={32} />
-                  <span className="type-label-l text-fg">{g.name}</span>
+                  {g.photos[0].hasProfile ? (
+                    <Link href={`/players/${g.id}`} prefetch={false} className="type-label-l text-fg underline-offset-2 hover:underline">
+                      {g.name}
+                    </Link>
+                  ) : (
+                    <span className="type-label-l text-fg">{g.name}</span>
+                  )}
                   <span className="type-body-s text-fg-tertiary">{plural(locale, "photos.count", g.photos.length)}</span>
                 </div>
                 <div className={styles.grid}>{g.photos.map((p) => print(p, GRID_HEIGHT))}</div>

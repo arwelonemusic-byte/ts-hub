@@ -26,6 +26,8 @@ export interface FnfMap {
 export interface FnfRun {
   rank: number;
   player: string;
+  /** players.id. */
+  playerId: string;
   turns: number;
   /** BLUFOR's men lost; null for a run finished before losses were kept and not worked out since (other rules). */
   losses: number | null;
@@ -49,6 +51,8 @@ export interface FnfActivity {
   id: string;
   kind: "won" | "lost" | "record" | "published";
   player: string;
+  /** players.id. */
+  playerId: string;
   /** Their Discord avatar (players.avatar_url), or null: the initial is drawn. */
   avatar: string | null;
   map: { id: string; name: string };

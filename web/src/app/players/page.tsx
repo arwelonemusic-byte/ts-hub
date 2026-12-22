@@ -5,15 +5,16 @@ import { buttonClass } from "@/components/ui";
 import { getHubData } from "@/lib/data";
 import { plural } from "@/lib/i18n";
 import { getT } from "@/lib/i18n-server";
+import { unmatchedNames } from "@/lib/roster/links";
 import { getViewer } from "@/lib/viewer";
 
 /**
- * «Игроки», open to everyone (user request 2026-12-22): who has played operations, with search and an order by any
+ * «Игроки», open to everyone (user request 2026-12-22): the members who have played operations, with search and an order by any
  * total. Admins get to the name matching (/players/names) from here.
  */
 export default async function PlayersPage() {
   const [{ locale, t }, viewer, players] = await Promise.all([getT(), getViewer(), getHubData().listPlayers()]);
-  const unmatched = players.filter((p) => p.id.startsWith("n:")).length;
+  const unmatched = viewer?.isAdmin ? await unmatchedNames() : 0;
 
   return (
     <>

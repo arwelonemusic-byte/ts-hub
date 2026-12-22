@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { makeT, plural, type Locale, type T } from "@/lib/i18n";
 import type { BingoResult, BingoWinner } from "@/lib/types";
@@ -25,7 +26,7 @@ function lineName(line: number, t: T): string {
  * «Бинго» (user decision 2026-10-20, design A): who completed a line on their TS Bingo card, earliest first, each
  * with a thumbnail of the card; a row opens the whole card. Above «Ачивки» on a played game's page.
  */
-export function BingoPanel({ bingo, locale }: { bingo: BingoResult; locale: Locale }) {
+export function BingoPanel({ bingo, profiles, locale }: { bingo: BingoResult; /** In-game name → players.id of those with a profile, linked from the open card. */ profiles: Record<string, string>; locale: Locale }) {
   const t = useMemo(() => makeT(locale), [locale]);
   const [open, setOpen] = useState<BingoWinner | null>(null);
   const { winners } = bingo;
@@ -66,7 +67,12 @@ export function BingoPanel({ bingo, locale }: { bingo: BingoResult; locale: Loca
           title={t("bingo.card", { name: open.playerName })}
           onClose={() => setOpen(null)}
           footer={
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
+              {profiles[open.playerName] && (
+                <Link href={`/players/${profiles[open.playerName]}`} prefetch={false} className={buttonClass("secondary", "m")}>
+                  {t("bingo.profile")}
+                </Link>
+              )}
               <button type="button" onClick={() => setOpen(null)} className={buttonClass("secondary", "m")}>
                 {t("bingo.close")}
               </button>

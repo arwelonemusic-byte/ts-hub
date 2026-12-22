@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { PlayerLink } from "@/components/PlayerLink";
 import { Avatar } from "@/components/event/Avatar";
 import { shortDay, time } from "@/lib/format";
 import { mapPageUrl } from "@/lib/fix-and-flank/game";
@@ -21,7 +22,7 @@ export function ActivityPanel({ items, now, locale, t }: { items: FnfActivity[];
               <Avatar name={a.player} src={a.avatar} size={32} />
               <div className="flex min-w-0 flex-col gap-0.5">
                 <p className="type-body-s text-fg-body">
-                  <span className="type-label-s text-fg">{a.player}</span> {t(`fnf.act.${a.kind}`)}{" "}
+                  <PlayerLink name={a.player} memberId={a.playerId} className="type-label-s text-fg" /> {t(`fnf.act.${a.kind}`)}{" "}
                   <Link href={mapPageUrl(a.map.id)} className="text-fg-accent hover:underline">
                     {a.map.name}
                   </Link>

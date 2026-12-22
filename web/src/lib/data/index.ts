@@ -4,6 +4,7 @@ import { gamesData } from "./games";
 import type { PlayerRow } from "@/lib/playerList";
 import type { PlayerProfile } from "@/lib/playerProfile";
 import { photoData, type PhotoData } from "./photos";
+import type { Profiles } from "./players";
 
 /**
  * Everything the pages read goes through this interface, so the sources behind it
@@ -35,7 +36,9 @@ export interface HubData {
   getMissionHistory(missionId: string): Promise<MissionHistory>;
   /** Members' feedback on the mission page, newest first. */
   listMissionComments(missionId: string): Promise<MissionComment[]>;
-  /** «Игроки»: everyone who has played an operation, with their totals, in no particular order. */
+  /** Who has a profile page: what turns a name into a link (components/PlayerLink.tsx). */
+  getProfiles(): Promise<Profiles>;
+  /** «Игроки»: every member who has played an operation, with their totals, in no particular order. */
   listPlayers(): Promise<PlayerRow[]>;
   /** A member's profile by players.id, null = no such member. Someone who has played no operation has `ops` 0. */
   getPlayerProfile(id: string): Promise<PlayerProfile | null>;

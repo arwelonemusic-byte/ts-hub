@@ -252,13 +252,19 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   each heart is a link to the login. A photo is named by `GamePhoto.key`: the upload it was developed from
   (`StoredPhoto.source`, written since 2026-12-17), since a re-development can change the print's file name; older
   manifests fall back to the file. Not done yet: an admin «Скрыть фото», posting the top to Discord, hearts on ops.
-- **«Игроки», the public list** (`app/players`, user request 2026-12-22): everyone who has played an operation, in the
-  nav for everybody. A table (`components/roster/PlayerList.tsx`) searched by name (a member's in-game names count too)
+- **«Игроки», the public list** (`app/players`, user request 2026-12-22): every member who has played an operation, in
+  the nav for everybody. A table (`components/roster/PlayerList.tsx`) searched by name (a member's in-game names count too)
   and sorted by its headers: operations, bots killed, record in one game, deaths, games without a death, awards, last
   game, name; `?q=&sort=&dir=` in the URL. Only operations count, no trainings or photo events (user decision), going by
   the mission's kind today: a mission turned into a training or photo event takes its old games out of the totals. Rows
-  come from `getHubData().listPlayers()` (`lib/data/players.ts`): a member's matched names are one row, an unmatched
-  name is a row of its own, without a profile to link to.
+  come from `getHubData().listPlayers()` (`lib/data/players.ts`): a member's matched names are one row; unmatched
+  names aren't listed (user decision 2026-12-22: guests who never joined the Discord).
+- **Names link to profiles** (user request 2026-12-22): show a player's name with `<PlayerLink>`
+  (`components/PlayerLink.tsx`, a server component; `<AuthorLinks>` for a mission's `authorRefs`) and it becomes a link
+  when they have a profile, by players.id, Discord id or in-game name (`getHubData().getProfiles()`); anyone else stays
+  plain text. In use: slots, «Кто придёт», rankings and «Кто был», friendly fire, awards, plan and mission authors,
+  comments, Fix & Flank. Client components get it from the page (`GamePhoto.hasProfile`, BingoPanel's `profiles`). Not
+  inside the feed's and catalogue's cards, which are links themselves.
 - **Player profile** (`app/players/[id]` by players.id, `components/profile/Profile.tsx`, user request 2026-12-22): public,
   option B of the canvas https://claude.ai/artifact/ASS1NTdUf4Zn8k2th63HKr. Operations only, like the list. Header (ops,
   bots killed, deaths, missions authored), every kind of award won with its count (most frequent first, ties by
@@ -275,7 +281,9 @@ Change a token in Figma first, then mirror it here. Don't hardcode hex values or
   as they like. Counted from slots held in games they came to, so since the hub's slotting (October 2026), plus older
   games with a PL on record. «Игра окончена» finds the game's PL with the same `isPlSlot`.
 - **«Привязка ников»: in-game names → members** (`app/players/names`, `lib/roster/`, admins only — others get a 404; opened
-  by the admins' button on «Игроки», which counts the unmatched names. It was `/players` until 2026-12-22;
+  by the admins' button on «Игроки», which counts the unmatched names. It was `/players` until 2026-12-22. «Скрыть» / «Скрыть всех» clears
+  names with nobody to match (`dismissed_names`, migration 016): nothing is deleted, they wait under «Скрытые», can
+  still be matched, and come back by themselves when they play again;
   user decision 2026-10-11: matched by hand, not by players typing a code in game). Lists every name from played
   games' rosters, most recently played first, with the member it's matched to (`player_names`, migration 009: one
   member per name, several names per member) or a suggestion from `lib/roster/match.ts`: the same Bohemia account as an

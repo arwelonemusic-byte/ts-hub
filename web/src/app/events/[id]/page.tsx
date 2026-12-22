@@ -52,7 +52,7 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
   const now = new Date();
   // «Фотоклуб Кокет» (user request 2026-12-17): a played one's page is its photos, with hearts that stay live.
   const photoClub = ev.status === "past" && isPhotoClub(ev.mission);
-  const [history, players, version, roles, announced, comments, photos, hearts] = await Promise.all([
+  const [history, players, version, roles, announced, comments, photos, hearts, profiles] = await Promise.all([
     data.getMissionHistory(ev.mission.id),
     // Names for an admin's «Посадить» picker.
     ev.status === "upcoming" && viewer?.isEventAdmin ? playerNames() : null,
@@ -66,11 +66,14 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
     // «Фотокарточки»: what players photographed in the game.
     ev.status === "past" ? getPhotoData().listEventPhotos(ev) : [],
     photoClub ? getPhotoData().getHearts(ev.id, viewer?.discordId ?? null) : null,
+    data.getProfiles(),
   ]);
   // A real photo's back names its film the way /koket's prints do: «KOKET Золото 200 · со вспышкой».
-  const prints: GamePhoto[] = photos.map(({ gear, ...p }) =>
-    gear ? { ...p, film: [`KOKET ${stockLabel(t, gear.stock, gear.look)}`, ...gearLabels(t, gear)].join(" · ") } : p,
-  );
+  const prints: GamePhoto[] = photos.map(({ gear, ...p }) => ({
+    ...p,
+    ...(p.photographerId && profiles.members.has(p.photographerId) ? { hasProfile: true } : {}),
+    ...(gear ? { film: [`KOKET ${stockLabel(t, gear.stock, gear.look)}`, ...gearLabels(t, gear)].join(" · ") } : {}),
+  }));
 
   return (
     <>
@@ -83,7 +86,7 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
         ) : photoClub && hearts ? (
           <PlayedPhotoClub ev={ev} history={history} viewer={viewer} comments={comments} photos={prints} hearts={hearts} now={now} locale={locale} t={t} />
         ) : (
-          <Played ev={ev} history={history} viewer={viewer} comments={comments} photos={prints} now={now} locale={locale} t={t} />
+          <Played ev={ev} history={history} viewer={viewer} comments={comments} photos={prints} profiles={Object.fromEntries(profiles.byInGame)} now={now} locale={locale} t={t} />
         )}
       </main>
     </>
@@ -266,6 +269,7 @@ function Played({
   viewer,
   comments,
   photos,
+  profiles,
   now,
   locale,
   t,
@@ -276,13 +280,15 @@ function Played({
   comments: Comments | null;
   /** «Фотокарточки», in the order they were taken. */
   photos: GamePhoto[];
+  /** In-game name → players.id, for the bingo cards (drawn in the browser). */
+  profiles: Record<string, string>;
   now: Date;
   locale: Locale;
   t: T;
 }) {
   const isAdmin = !!viewer?.isAdmin;
   const used = ev.planCode
-    ? (history.plans.find((p) => p.code === ev.planCode) ?? { code: ev.planCode, author: ev.planAuthor ?? ev.platoonLeader ?? "—", createdAt: ev.startsAt })
+    ? (history.plans.find((p) => p.code === ev.planCode) ?? { code: ev.planCode, author: ev.planAuthor ?? ev.platoonLeader ?? "—", ...(ev.planAuthorId ? { authorId: ev.planAuthorId } : {}), createdAt: ev.startsAt })
     : null;
   const training = isTraining(ev.mission);
   // A game finished without a recording (a training played without the TS Replay mod; finished by hand) has no
@@ -361,7 +367,11 @@ function Played({
         }
         aside={
           <>
-            {!training && ev.bingo && <BingoPanel bingo={ev.bingo} locale={locale} />}
+            {!training && ev.bingo && <BingoPanel
+                bingo={ev.bingo}
+                profiles={Object.fromEntries(ev.bingo.winners.flatMap((w) => (profiles[w.playerName] ? [[w.playerName, profiles[w.playerName]]] : [])))}
+                locale={locale}
+              />}
             {!training && ev.awards.length > 0 && <AwardsPanel awards={ev.awards} t={t} />}
             <MissionPanel mission={ev.mission} history={history} locale={locale} t={t} played />
           </>

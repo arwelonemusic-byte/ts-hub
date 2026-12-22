@@ -2,6 +2,7 @@ import Image from "next/image";
 import type { ReactNode } from "react";
 import type { T } from "@/lib/i18n";
 import type { Award, AwardKind } from "@/lib/types";
+import { PlayerLink } from "../PlayerLink";
 
 /** One illustration layer. `className` sizes and places it; transforms (rotate/flip) go there too. */
 function Art({ src, className }: { src: string; className: string }) {
@@ -127,9 +128,10 @@ export function AwardCard({ award, t }: { award: Award; t: T }) {
       style={{ background: `radial-gradient(51.76% 168.2% at 100% calc(100% - 51px), ${glow}), var(--ts-color-bg-page)` }}
     >
       <span className="type-eyebrow text-fg-accent">{t(`award.${award.kind}`)}</span>
-      <span className="flex flex-col type-label-m text-fg">
+      {/* Above the picture, which may reach over a long name. */}
+      <span className="relative z-1 flex flex-col items-start type-label-m text-fg">
         {award.players.map((p) => (
-          <span key={p}>{p}</span>
+          <PlayerLink key={p} name={p} inGame />
         ))}
       </span>
       <span className="type-caption text-fg-secondary">{award.detail}</span>

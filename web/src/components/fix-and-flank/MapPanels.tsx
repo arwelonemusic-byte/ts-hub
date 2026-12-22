@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { CommentForm } from "@/components/event/CommentForm";
 import { CommentList } from "@/components/event/CommentList";
+import { PlayerLink } from "@/components/PlayerLink";
 import { buttonClass, Icon } from "@/components/ui";
 import { deleteMapComment, postMapComment } from "@/lib/fix-and-flank/actions";
 import { FNF_COMMENT_MAX, gameUrl } from "@/lib/fix-and-flank/game";
@@ -34,7 +35,9 @@ export function LeaderboardPanel({ runs, canWatch, now, locale, t }: { runs: Fnf
                 )}
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate type-label-m text-fg">{r.player}</span>
+                <span className="flex">
+                  <PlayerLink name={r.player} memberId={r.playerId} className="truncate type-label-m text-fg" />
+                </span>
                 <span className="type-caption text-fg-tertiary">
                   {shortDay(r.finishedAt, now, locale)}, {time(r.finishedAt)}
                 </span>

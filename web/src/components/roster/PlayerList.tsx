@@ -119,14 +119,14 @@ export function PlayerList({ players, locale }: { players: PlayerRow[]; locale: 
                       <span className="flex items-center gap-3">
                         <MemberAvatar name={p.name} src={p.avatar} size={36} />
                         <span className="flex min-w-0 flex-col">
-                          {p.memberId ? (
-                            // The link covers its whole cell.
-                            <Link href={`/players/${p.memberId}`} className="truncate type-label-m text-fg underline-offset-2 after:absolute after:inset-0 hover:underline">
-                              {p.name}
-                            </Link>
-                          ) : (
-                            <span className="truncate type-label-m text-fg">{p.name}</span>
-                          )}
+                          {/* The link covers its whole cell. */}
+                          <Link
+                            href={`/players/${p.id}`}
+                            prefetch={false}
+                            className="truncate type-label-m text-fg underline-offset-2 after:absolute after:inset-0 hover:underline"
+                          >
+                            {p.name}
+                          </Link>
                           {alias && <span className="truncate type-caption text-fg-secondary">{t("players.inGame", { name: alias })}</span>}
                         </span>
                       </span>

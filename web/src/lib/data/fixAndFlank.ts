@@ -97,7 +97,7 @@ export const fixAndFlankData: FixAndFlankData = {
     const db = await getDb();
     const rows = await db.query(
       `SELECT * FROM (
-         SELECT DISTINCT ON (r.player_id) r.id, p.display_name, r.turns, r.losses, r.finished_at
+         SELECT DISTINCT ON (r.player_id) r.id, r.player_id, p.display_name, r.turns, r.losses, r.finished_at
          FROM fnf_runs r JOIN players p ON p.id = r.player_id
          WHERE r.map_id = $1 AND r.result = 'won'
          ORDER BY r.player_id, r.turns, r.finished_at
@@ -108,6 +108,7 @@ export const fixAndFlankData: FixAndFlankData = {
     return rows.map((r, i) => ({
       rank: rows.findIndex((x) => Number(x.turns) === Number(r.turns)) + 1 || i + 1,
       player: String(r.display_name),
+      playerId: String(r.player_id),
       turns: Number(r.turns),
       losses: r.losses === null || r.losses === undefined ? null : Number(r.losses),
       finishedAt: iso(r.finished_at),
@@ -134,14 +135,14 @@ export const fixAndFlankData: FixAndFlankData = {
     const db = await getDb();
     const [maps, runs] = await Promise.all([
       db.query(
-        `SELECT m.id, m.name, COALESCE(p.display_name, m.author_label) AS author, p.avatar_url, m.published_at FROM fnf_maps m
+        `SELECT m.id, m.name, m.author_id, COALESCE(p.display_name, m.author_label) AS author, p.avatar_url, m.published_at FROM fnf_maps m
          LEFT JOIN players p ON p.id = m.author_id
          WHERE m.published_at IS NOT NULL AND m.hidden_at IS NULL AND m.author_id IS NOT NULL ORDER BY m.published_at DESC LIMIT $1`,
         [limit],
       ),
       // A win is a record when no earlier win on that map took as few turns.
       db.query(
-        `SELECT r.id, r.result, r.turns, r.finished_at, p.display_name, p.avatar_url, m.id AS map_id, m.name AS map_name,
+        `SELECT r.id, r.player_id, r.result, r.turns, r.finished_at, p.display_name, p.avatar_url, m.id AS map_id, m.name AS map_name,
            (r.result = 'won' AND NOT EXISTS (SELECT 1 FROM fnf_runs e WHERE e.map_id = r.map_id AND e.result = 'won'
               AND e.finished_at < r.finished_at AND e.turns <= r.turns)) AS record
          FROM fnf_runs r JOIN players p ON p.id = r.player_id JOIN fnf_maps m ON m.id = r.map_id
@@ -155,6 +156,7 @@ export const fixAndFlankData: FixAndFlankData = {
         id: `pub-${m.id}`,
         kind: "published" as const,
         player: String(m.author),
+        playerId: String(m.author_id),
         avatar: avatar(m),
         map: { id: String(m.id), name: String(m.name) },
         at: iso(m.published_at),
@@ -163,6 +165,7 @@ export const fixAndFlankData: FixAndFlankData = {
         id: `run-${r.id}`,
         kind: r.record ? ("record" as const) : (r.result as "won" | "lost"),
         player: String(r.display_name),
+        playerId: String(r.player_id),
         avatar: avatar(r),
         map: { id: String(r.map_id), name: String(r.map_name) },
         turns: Number(r.turns),

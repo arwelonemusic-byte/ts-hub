@@ -6,6 +6,7 @@ import { isOp } from "@/lib/missionKind";
 import { squadsOf } from "@/lib/squads";
 import { planOpenHref, TRAINING_URL } from "@/lib/links";
 import type { Award, Briefing, LeaderboardEntry, Mission, MissionHistory, PastEvent, PlanRef, Slot, UpcomingEvent } from "@/lib/types";
+import { AuthorLinks, PlayerLink } from "../PlayerLink";
 import { buttonClass, ButtonLink, Eyebrow, Icon, ProgressBar, Tag } from "../ui";
 import { CopyButton } from "./CopyButton";
 import { CopyValue } from "./CopyValue";
@@ -185,6 +186,7 @@ export function PlanRow({
   showGame = true,
   own = false,
   syncCopy = false,
+  attached = false,
   children,
 }: {
   plan: PlanRef;
@@ -194,10 +196,18 @@ export function PlanRow({
   own?: boolean;
   /** The code copies as "/syncplan CODE", ready for the game's chat (a game's attached plan). */
   syncCopy?: boolean;
+  /** «прикрепил Galaxy»: the author here is whoever attached the plan to the game. */
+  attached?: boolean;
   children?: ReactNode;
 }) {
-  const caption = [
-    plan.author,
+  // The words around the name, which is a link.
+  const [before, after] = attached ? t("plan.attachedBy", { name: "\n" }).split("\n") : ["", ""];
+  const caption: ReactNode[] = [
+    <span key="author">
+      {before}
+      <PlayerLink name={plan.author} discordId={plan.authorId} />
+      {after}
+    </span>,
     shortDate(plan.createdAt),
     showGame && plan.event ? t("plan.forGame", { date: shortDate(plan.event.startsAt) }) : null,
   ].filter(Boolean);
@@ -278,7 +288,7 @@ export function PlanPanel({
         <Tag>{attached ? t("plan.attachedTag") : t("plan.noneTag")}</Tag>
       </div>
       {attached && (
-        <PlanRow plan={{ ...attached, author: t("plan.attachedBy", { name: attached.author }) }} missionId={ev.mission.id} t={t} showGame={false} syncCopy>
+        <PlanRow plan={attached} missionId={ev.mission.id} t={t} showGame={false} syncCopy attached>
           {canDetach && <DetachButton eventId={ev.id} label={t("plan.detach")} confirmText={t("plan.detachConfirm")} />}
         </PlanRow>
       )}
@@ -367,7 +377,7 @@ export function SlotsPanel({ ev, viewer, players, t }: { ev: UpcomingEvent; view
     if (s.playerName) {
       return (
         <>
-          <span className={`min-w-0 truncate type-label-s ${mine ? "text-fg-accent" : "text-fg"}`}>{s.playerName}</span>
+          <PlayerLink name={s.playerName} discordId={s.playerId} className={`min-w-0 truncate type-label-s ${mine ? "text-fg-accent" : "text-fg"}`} />
           {mine && (viewer!.isEventAdmin || slottingOpen(ev)) && (
             <SlotButton kind="leave" eventId={ev.id} position={s.id} label={t("slots.leave")} errors={errors} />
           )}
@@ -529,7 +539,7 @@ export function MissionPanel({
       {onMissionPage && mission.tags.length > 0 && <MissionTags tags={mission.tags} />}
       <div className="flex flex-col gap-2.5">
         <Fact label={t("mission.author")}>
-          <span className="text-fg">{mission.authors.join(", ") || "—"}</span>
+          {mission.authorRefs.length ? <AuthorLinks authors={mission.authorRefs} className="text-fg" /> : <span className="text-fg">—</span>}
         </Fact>
         <Fact label={t("mission.map")}>
           <span className="text-fg">{mission.mapLabel}</span>
@@ -639,7 +649,9 @@ function Board({
             ) : (
               <span className="w-[18px] shrink-0 type-code text-fg-tertiary">{rank}</span>
             )}
-            <span className={`min-w-0 flex-1 truncate type-label-m ${zero ? "text-fg-secondary" : "text-fg"}`}>{r.playerName}</span>
+            <span className="flex min-w-0 flex-1">
+              <PlayerLink name={r.playerName} inGame className={`truncate type-label-m ${zero ? "text-fg-secondary" : "text-fg"}`} />
+            </span>
             {detail && r.of !== undefined ? (
               <div className="group relative">
                 <button
@@ -687,9 +699,9 @@ export function RsvpPanel({ ev, viewer, locale, t }: { ev: UpcomingEvent; viewer
       {ev.rsvps.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {ev.rsvps.map((r) => (
-            <Tag key={r.discordId} outline={r.discordId === viewer?.discordId}>
-              {r.name}
-            </Tag>
+            <PlayerLink key={r.discordId} name={r.name} discordId={r.discordId} className="flex">
+              <Tag outline={r.discordId === viewer?.discordId}>{r.name}</Tag>
+            </PlayerLink>
           ))}
         </div>
       ) : (
@@ -722,7 +734,9 @@ export function LeaderboardsPanel({ ev, t, attendanceOnly }: { ev: PastEvent; t:
         <Eyebrow>{t("boards.players")}</Eyebrow>
         <div className="flex flex-wrap gap-1.5">
           {players.map((p) => (
-            <Tag key={p}>{p}</Tag>
+            <PlayerLink key={p} name={p} inGame className="flex">
+              <Tag>{p}</Tag>
+            </PlayerLink>
           ))}
         </div>
       </div>
@@ -748,9 +762,9 @@ export function LeaderboardsPanel({ ev, t, attendanceOnly }: { ev: PastEvent; t:
           {ff.map((f, i) => (
             <div key={i} className="flex h-10 items-center gap-3 border-t border-line">
               <span className="flex min-w-0 flex-1 items-center gap-3 type-label-m text-fg">
-                <span className="truncate">{f.shooter}</span>
+                <PlayerLink name={f.shooter} inGame className="truncate" />
                 <Icon name="arrow-right-ff" />
-                <span className="truncate">{f.victim}</span>
+                <PlayerLink name={f.victim} inGame className="truncate" />
               </span>
               {f.at && <span className="type-caption text-fg-secondary">{f.at}</span>}
             </div>

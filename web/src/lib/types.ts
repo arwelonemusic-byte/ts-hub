@@ -36,6 +36,8 @@ export interface Mission {
   /** Public path or null → map art fallback. Covers have the title printed on them: never crop. */
   coverUrl: string | null;
   authors: string[];
+  /** The same authors with their Discord ids, null for one who isn't a member (their name links to their profile). */
+  authorRefs: { name: string; discordId: string | null }[];
   /** Discord ids of the authors who are members: they (with @mission officer) may edit it. */
   authorIds: string[];
   workshopUrl?: string;
@@ -191,6 +193,8 @@ export interface GamePhoto {
   photographer: string;
   /** The member the in-game name is linked to (player_names, «Игроки»); unlinked names have none. */
   photographerId?: string;
+  /** Whether that member has a profile page to link to. */
+  hasProfile?: boolean;
   avatarUrl?: string | null;
   /** The film it was shot on (KOKET stock name), printed on the back instead of the event's «TS 400». */
   film?: string;
@@ -223,6 +227,8 @@ export interface PastEvent extends EventBase {
    * when the game played another plan than the attached one.
    */
   planAuthor: string | null;
+  /** Their Discord id. */
+  planAuthorId: string | null;
   stats: {
     deaths: number;
     shots?: number;

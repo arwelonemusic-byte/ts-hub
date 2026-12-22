@@ -4,6 +4,7 @@ import { COMMENT_MAX, type Comment, type Comments } from "@/lib/discord/comments
 import { discordTimestamp, mskDay, shortDay, time } from "@/lib/format";
 import { plural, type Locale, type T } from "@/lib/i18n";
 import type { Viewer } from "@/lib/viewer";
+import { PlayerLink } from "../PlayerLink";
 import { buttonClass, ButtonLink, Icon } from "../ui";
 import { Avatar } from "./Avatar";
 import { CommentForm } from "./CommentForm";
@@ -105,7 +106,8 @@ function MessageGroup({ items, cx, t }: { items: Comment[]; cx: TextContext; t: 
           </p>
         )}
         <div className="flex min-w-0 items-baseline gap-2">
-          <span className="truncate type-label-m text-fg">{head.author.name}</span>
+          {/* A member's key is their Discord id. */}
+          <PlayerLink name={head.author.name} discordId={head.author.key} className="truncate type-label-m text-fg" />
           <Stamp iso={head.at} cx={cx} t={t} />
         </div>
         <div className="flex flex-col gap-1">

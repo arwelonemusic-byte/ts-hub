@@ -44,6 +44,32 @@ export async function unlinkPlayerName(name: string): Promise<LinkResult> {
   return null;
 }
 
+/**
+ * «Скрыть» / «Скрыть всех» and «Вернуть» (admins): clears unmatched names from the list, or puts one back. Nothing is
+ * deleted: a cleared name keeps its games, can still be matched, and comes back by itself when it plays again.
+ */
+export async function dismissPlayerNames(names: string[], hide: boolean): Promise<LinkResult> {
+  const viewer = await getViewer();
+  if (!viewer?.isAdmin) return { error: "forbidden" };
+  if (!Array.isArray(names) || !names.length || names.length > 1000 || names.some((n) => typeof n !== "string" || !n || n.length > 100)) {
+    return { error: "invalid" };
+  }
+  const by = await playerIdOf(viewer);
+  await (await getDb()).transaction(async (tx) => {
+    for (const name of names) {
+      if (hide) {
+        await tx.query(
+          `INSERT INTO dismissed_names (name, dismissed_by) VALUES ($1, $2)
+           ON CONFLICT (name) DO UPDATE SET dismissed_by = EXCLUDED.dismissed_by, dismissed_at = NOW()`,
+          [name, by],
+        );
+      } else await tx.query("DELETE FROM dismissed_names WHERE name = $1", [name]);
+    }
+  });
+  revalidatePath("/players", "layout");
+  return null;
+}
+
 export type AddMemberState = { error: "forbidden" | "invalid" | "notInGuild" | "exists"; name?: string } | { added: string } | null;
 
 /**

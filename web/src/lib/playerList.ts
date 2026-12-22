@@ -1,16 +1,14 @@
 /**
- * «Игроки», the public list: everyone who has played an operation, with their totals. Trainings and photo events don't
+ * «Игроки», the public list: every member who has played an operation, with their totals. Trainings and photo events don't
  * count (user decision 2026-12-22). Safe for the client: the rows and their order; lib/data/players.ts builds them.
  */
 export interface PlayerRow {
-  /** "m<players.id>" for a member, "n:<in-game name>" for a name no admin has matched to one yet. */
+  /** players.id: their profile is /players/<id>. */
   id: string;
-  /** Their profile, /players/<memberId>; null for an unmatched name. */
-  memberId: string | null;
-  /** The member's display name, or the unmatched in-game name. */
+  /** The member's display name. */
   name: string;
   avatar: string | null;
-  /** A member's in-game names, so a search by either finds them. */
+  /** Their in-game names, so a search by either finds them. */
   inGame: string[];
   ops: number;
   kills: number;

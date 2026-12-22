@@ -6,6 +6,7 @@ import { kickerKey } from "@/lib/missionKind";
 import { mskDayKey } from "@/lib/schedule";
 import type { Locale, T } from "@/lib/i18n";
 import type { HubEvent } from "@/lib/types";
+import { AuthorLinks } from "../PlayerLink";
 import { Cover, Icon, StatusChip } from "../ui";
 
 /**
@@ -66,12 +67,12 @@ export function Hero({ ev, locale, t, children }: { ev: HubEvent; locale: Locale
               <Icon name="map-pin" />
               {m.mapLabel}
             </span>
-            {m.authors.length > 0 && (
+            {m.authorRefs.length > 0 && (
               <span className="flex items-center gap-2 type-body-m text-fg-label">
                 <Icon name="user" />
                 <span>
                   {t("event.author")}
-                  <span className="text-fg-accent">{m.authors.join(", ")}</span>
+                  <AuthorLinks authors={m.authorRefs} className="text-fg-accent" />
                 </span>
               </span>
             )}
